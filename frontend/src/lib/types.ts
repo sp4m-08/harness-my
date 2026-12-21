@@ -1,0 +1,99 @@
+export interface ModelSpec {
+  id: string;
+  provider: string;
+  display_name: string;
+  context_window: number;
+  supports_tools: boolean;
+  supports_reasoning: boolean;
+  reasoning_efforts?: string[];
+}
+
+export interface ModeSpec {
+  name: "ask" | "plan" | "action";
+  description: string;
+  allowed_permissions: string[];
+  require_approval_for: string[];
+  require_plan_approval: boolean;
+}
+
+export interface Registry {
+  models: ModelSpec[];
+  modes: ModeSpec[];
+}
+
+export interface User {
+  id: string;
+  email: string;
+  created_at: string;
+}
+
+export interface APIKeyMeta {
+  provider: string;
+  key_hint: string;
+  updated_at: string;
+}
+
+export interface Session {
+  id: string;
+  user_id: string;
+  title: string;
+  provider: string;
+  model_id: string;
+  mode: "ask" | "plan" | "action";
+  reasoning_effort?: string;
+  auto_approve: boolean;
+  status: string;
+  summary?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoredMessage {
+  id: string;
+  session_id: string;
+  seq: number;
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  reasoning_content?: string;
+  tool_call_id?: string;
+  created_at: string;
+}
+
+export interface ToolCallItem {
+  id: string;
+  call_id: string;
+  tool_name: string;
+  arguments: unknown;
+  permission_level: string;
+  status: string;
+  output?: string;
+  is_truncated?: boolean;
+  duration_ms?: number;
+}
+
+export interface ApprovalItem {
+  id: string;
+  approval_type: "tool_call" | "plan";
+  payload: {
+    call_id?: string;
+    tool_name?: string;
+    arguments?: unknown;
+    permission?: string;
+    plan_text?: string;
+  };
+  decision: "pending" | "approved" | "rejected";
+}
+
+export interface UsageTotals {
+  prompt_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  context_pct?: number;
+}
+
+export interface WorkspaceFileNode {
+  path: string;
+  is_dir: boolean;
+  size: number;
+}

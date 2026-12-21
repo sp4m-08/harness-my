@@ -1,0 +1,665 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"harness_custom/internal/agent"
+	"harness_custom/internal/auth"
+	"harness_custom/internal/config"
+	"harness_custom/internal/ratelimit"
+	"harness_custom/internal/store"
+	"harness_custom/internal/tools"
+)
+
+type Server struct {
+	cfg      config.Config
+	registry config.Registry
+	store    *store.Store
+	runtime  *SessionRuntime
+	broker   *Broker
+}
+
+func NewRouter(cfg config.Config, reg config.Registry, st *store.Store, rt *SessionRuntime, broker *Broker) *gin.Engine {
+	s := &Server{
+		cfg:      cfg,
+		registry: reg,
+		store:    st,
+		runtime:  rt,
+		broker:   broker,
+	}
+
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(s.corsMiddleware())
+
+	authLimiter := ratelimit.NewLimiter(2, 10)
+	apiLimiter := ratelimit.NewLimiter(10, 40)
+
+	apiGroup := r.Group("/api")
+	{
+		apiGroup.GET("/health", s.health)
+		apiGroup.GET("/registry", s.getRegistry)
+
+		authGroup := apiGroup.Group("/auth")
+		authGroup.Use(authLimiter.Middleware(func(c *gin.Context) string { return "ip:" + c.ClientIP() }))
+		{
+			authGroup.POST("/register", s.register)
+			authGroup.POST("/login", s.login)
+			authGroup.POST("/logout", s.logout)
+			authGroup.GET("/me", s.requireAuth(), s.me)
+		}
+
+		protected := apiGroup.Group("")
+		protected.Use(s.requireAuth())
+		protected.Use(apiLimiter.Middleware(func(c *gin.Context) string { return "user:" + c.GetString("userID") }))
+		{
+			protected.GET("/keys", s.listKeys)
+			protected.PUT("/keys", s.upsertKey)
+			protected.DELETE("/keys/:provider", s.deleteKey)
+
+			protected.GET("/sessions", s.listSessions)
+			protected.POST("/sessions", s.createSession)
+			protected.GET("/sessions/:id", s.getSession)
+			protected.PATCH("/sessions/:id", s.updateSession)
+			protected.DELETE("/sessions/:id", s.deleteSession)
+
+			protected.POST("/sessions/:id/messages", s.sendMessage)
+			protected.POST("/sessions/:id/stop", s.stopRun)
+			protected.POST("/sessions/:id/approvals/:approvalId", s.decideApproval)
+			protected.GET("/sessions/:id/events", s.streamEvents)
+
+			protected.GET("/sessions/:id/files", s.listWorkspaceFiles)
+			protected.GET("/sessions/:id/files/content", s.readWorkspaceFile)
+			protected.GET("/sessions/:id/diff", s.workspaceDiff)
+		}
+	}
+
+	return r
+}
+
+func (s *Server) corsMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		origin := c.GetHeader("Origin")
+		if origin != "" && (origin == s.cfg.CORSOrigin || s.cfg.CORSOrigin == "*") {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+		}
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) requireAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tok, err := c.Cookie(auth.CookieName)
+		if err != nil || strings.TrimSpace(tok) == "" {
+			if hdr := c.GetHeader("Authorization"); strings.HasPrefix(hdr, "Bearer ") {
+				tok = strings.TrimPrefix(hdr, "Bearer ")
+			}
+		}
+		if strings.TrimSpace(tok) == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+			return
+		}
+		claims, err := auth.VerifyJWT(s.cfg.JWTSecret, tok)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired session"})
+			return
+		}
+		c.Set("userID", claims.UserID)
+		c.Set("userEmail", claims.Email)
+		c.Next()
+	}
+}
+
+func (s *Server) setAuthCookie(c *gin.Context, token string) {
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(auth.CookieName, token, 7*24*3600, "/", "", s.cfg.CookieSecure, true)
+}
+
+func (s *Server) health(c *gin.Context) {
+	if err := s.store.Pool.Ping(c.Request.Context()); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "database": "unreachable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "database": "connected"})
+}
+
+func (s *Server) getRegistry(c *gin.Context) {
+	c.JSON(http.StatusOK, s.registry)
+}
+
+func (s *Server) register(c *gin.Context) {
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON"})
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	if !strings.Contains(email, "@") || len(body.Password) < 8 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "valid email and password (min 8 chars) required"})
+		return
+	}
+	hash, err := auth.HashPassword(body.Password)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to hash password"})
+		return
+	}
+	user, err := s.store.CreateUser(c.Request.Context(), email, hash)
+	if err != nil {
+		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "23505") {
+			c.JSON(http.StatusConflict, gin.H{"error": "email already registered"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create user"})
+		return
+	}
+	tok, err := auth.IssueJWT(s.cfg.JWTSecret, user.ID, user.Email, 7*24*time.Hour)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue token"})
+		return
+	}
+	s.setAuthCookie(c, tok)
+	c.JSON(http.StatusCreated, gin.H{"user": user})
+}
+
+func (s *Server) login(c *gin.Context) {
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON"})
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	user, err := s.store.GetUserByEmail(c.Request.Context(), email)
+	if err != nil || !auth.CheckPassword(user.PasswordHash, body.Password) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
+		return
+	}
+	tok, err := auth.IssueJWT(s.cfg.JWTSecret, user.ID, user.Email, 7*24*time.Hour)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue token"})
+		return
+	}
+	s.setAuthCookie(c, tok)
+	c.JSON(http.StatusOK, gin.H{"user": user})
+}
+
+func (s *Server) logout(c *gin.Context) {
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(auth.CookieName, "", -1, "/", "", s.cfg.CookieSecure, true)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (s *Server) me(c *gin.Context) {
+	user, err := s.store.GetUserByID(c.Request.Context(), c.GetString("userID"))
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"user": user})
+}
+
+func (s *Server) listKeys(c *gin.Context) {
+	keys, err := s.store.ListAPIKeyMeta(c.Request.Context(), c.GetString("userID"))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load keys"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"keys": keys})
+}
+
+func (s *Server) upsertKey(c *gin.Context) {
+	var body struct {
+		Provider string `json:"provider"`
+		APIKey   string `json:"api_key"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON"})
+		return
+	}
+	provider := strings.TrimSpace(body.Provider)
+	rawKey := strings.TrimSpace(body.APIKey)
+	if (provider != "openrouter" && provider != "openai") || rawKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "supported provider and non-empty api_key required"})
+		return
+	}
+	ct, nonce, err := auth.EncryptAPIKey(s.cfg.EncryptionKey, rawKey)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption failed"})
+		return
+	}
+	hint := auth.KeyHint(rawKey)
+	if err := s.store.UpsertAPIKey(c.Request.Context(), c.GetString("userID"), provider, ct, nonce, hint); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to store key"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"provider": provider, "key_hint": hint})
+}
+
+func (s *Server) deleteKey(c *gin.Context) {
+	if err := s.store.DeleteAPIKey(c.Request.Context(), c.GetString("userID"), c.Param("provider")); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete key"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (s *Server) listSessions(c *gin.Context) {
+	items, err := s.store.ListSessions(c.Request.Context(), c.GetString("userID"))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list sessions"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"sessions": items})
+}
+
+func (s *Server) createSession(c *gin.Context) {
+	var body struct {
+		Title           string `json:"title"`
+		Provider        string `json:"provider"`
+		ModelID         string `json:"model_id"`
+		Mode            string `json:"mode"`
+		ReasoningEffort string `json:"reasoning_effort"`
+		AutoApprove     bool   `json:"auto_approve"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON"})
+		return
+	}
+	if body.Provider == "" {
+		body.Provider = "openrouter"
+	}
+	if body.ModelID == "" {
+		body.ModelID = "openai/gpt-4o-mini"
+	}
+	if body.Mode == "" {
+		body.Mode = "action"
+	}
+	if body.Title == "" {
+		body.Title = "New coding session"
+	}
+
+	modelSpec, ok := s.registry.FindModel(body.Provider, body.ModelID)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported model or provider"})
+		return
+	}
+	if _, ok := s.registry.FindMode(body.Mode); !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported mode"})
+		return
+	}
+	effort := ""
+	if modelSpec.SupportsReasoning && body.ReasoningEffort != "" {
+		for _, e := range modelSpec.ReasoningEfforts {
+			if e == body.ReasoningEffort {
+				effort = e
+			}
+		}
+	}
+
+	sessionID := uuid.NewString()
+	wsPath := filepath.Join(s.cfg.WorkspacesRoot, sessionID)
+	if err := initWorkspace(wsPath); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create workspace"})
+		return
+	}
+
+	sess, err := s.store.CreateSession(c.Request.Context(), store.Session{
+		ID:              sessionID,
+		UserID:          c.GetString("userID"),
+		Title:           body.Title,
+		Provider:        modelSpec.Provider,
+		ModelID:         modelSpec.ID,
+		Mode:            body.Mode,
+		ReasoningEffort: effort,
+		AutoApprove:     body.AutoApprove,
+		WorkspacePath:   wsPath,
+		Status:          "idle",
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to persist session"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"session": sess})
+}
+
+func (s *Server) getSession(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load session"})
+		return
+	}
+
+	msgs, _ := s.store.ListMessages(c.Request.Context(), sess.ID)
+	tcs, _ := s.store.ListToolCalls(c.Request.Context(), sess.ID)
+	apprs, _ := s.store.ListApprovals(c.Request.Context(), sess.ID)
+	usage, _ := s.store.GetSessionUsage(c.Request.Context(), sess.ID)
+
+	c.JSON(http.StatusOK, gin.H{
+		"session":    sess,
+		"messages":   msgs,
+		"tool_calls": tcs,
+		"approvals":  apprs,
+		"usage":      usage,
+	})
+}
+
+func (s *Server) updateSession(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load session"})
+		return
+	}
+
+	var body struct {
+		Title           *string `json:"title"`
+		Provider        *string `json:"provider"`
+		ModelID         *string `json:"model_id"`
+		Mode            *string `json:"mode"`
+		ReasoningEffort *string `json:"reasoning_effort"`
+		AutoApprove     *bool   `json:"auto_approve"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON"})
+		return
+	}
+
+	title := sess.Title
+	if body.Title != nil && strings.TrimSpace(*body.Title) != "" {
+		title = strings.TrimSpace(*body.Title)
+	}
+	provider := sess.Provider
+	if body.Provider != nil {
+		provider = *body.Provider
+	}
+	modelID := sess.ModelID
+	if body.ModelID != nil {
+		modelID = *body.ModelID
+	}
+	mode := sess.Mode
+	if body.Mode != nil {
+		mode = *body.Mode
+	}
+	effort := sess.ReasoningEffort
+	if body.ReasoningEffort != nil {
+		effort = *body.ReasoningEffort
+	}
+	autoApprove := sess.AutoApprove
+	if body.AutoApprove != nil {
+		autoApprove = *body.AutoApprove
+	}
+
+	modelSpec, ok := s.registry.FindModel(provider, modelID)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported model or provider"})
+		return
+	}
+	if _, ok := s.registry.FindMode(mode); !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported mode"})
+		return
+	}
+	if !modelSpec.SupportsReasoning {
+		effort = ""
+	}
+
+	updated, err := s.store.UpdateSessionSettings(c.Request.Context(), sess.ID, sess.UserID, title, modelSpec.Provider, modelSpec.ID, mode, effort, autoApprove)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update session"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"session": updated})
+}
+
+func (s *Server) deleteSession(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	s.runtime.Stop(sess.ID)
+	_ = s.runtime.sandbox.Stop(c.Request.Context(), sess.ID)
+	if err := s.store.DeleteSession(c.Request.Context(), sess.ID, sess.UserID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete session"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (s *Server) sendMessage(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Content) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "non-empty content required"})
+		return
+	}
+	if err := s.runtime.StartRun(sess, strings.TrimSpace(body.Content)); err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"ok": true})
+}
+
+func (s *Server) stopRun(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	stopped := s.runtime.Stop(sess.ID)
+	c.JSON(http.StatusOK, gin.H{"stopped": stopped})
+}
+
+func (s *Server) decideApproval(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	var body struct {
+		Decision string `json:"decision"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || (body.Decision != "approved" && body.Decision != "rejected") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "decision must be 'approved' or 'rejected'"})
+		return
+	}
+	rec, err := s.store.ResolveApproval(c.Request.Context(), c.Param("approvalId"), sess.ID, body.Decision)
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "approval not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update approval"})
+		return
+	}
+	s.runtime.ResolveApproval(rec.ID, body.Decision)
+	s.broker.Publish(sess.ID, agent.AgentEvent{
+		Type: "approval.resolved",
+		Data: map[string]any{"approval_id": rec.ID, "decision": body.Decision},
+	})
+	c.JSON(http.StatusOK, gin.H{"approval": rec})
+}
+
+func (s *Server) streamEvents(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+
+	ch, unsub := s.broker.Subscribe(sess.ID)
+	defer unsub()
+
+	// Send initial snapshot status so UI syncs immediately on connect.
+	writeSSE(c.Writer, "session.status", map[string]any{
+		"status": sess.Status,
+		"mode":   sess.Mode,
+	})
+	c.Writer.Flush()
+
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
+
+	ctx := c.Request.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-keepalive.C:
+			_, _ = c.Writer.Write([]byte(": ping\n\n"))
+			c.Writer.Flush()
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			writeSSE(c.Writer, ev.Type, ev.Data)
+			c.Writer.Flush()
+		}
+	}
+}
+
+func writeSSE(w io.Writer, eventType string, data map[string]any) {
+	payload, _ := json.Marshal(data)
+	_, _ = w.Write([]byte("event: " + eventType + "\ndata: " + string(payload) + "\n\n"))
+}
+
+func (s *Server) listWorkspaceFiles(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	type fileNode struct {
+		Path  string `json:"path"`
+		IsDir bool   `json:"is_dir"`
+		Size  int64  `json:"size"`
+	}
+	nodes := make([]fileNode, 0)
+	_ = filepath.WalkDir(sess.WorkspacePath, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || p == sess.WorkspacePath {
+			return nil
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
+			return filepath.SkipDir
+		}
+		rel, _ := filepath.Rel(sess.WorkspacePath, p)
+		var size int64
+		if info, iErr := d.Info(); iErr == nil && !d.IsDir() {
+			size = info.Size()
+		}
+		nodes = append(nodes, fileNode{
+			Path:  filepath.ToSlash(rel),
+			IsDir: d.IsDir(),
+			Size:  size,
+		})
+		if len(nodes) >= 500 {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	c.JSON(http.StatusOK, gin.H{"files": nodes})
+}
+
+func (s *Server) readWorkspaceFile(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	target, err := tools.SafeResolve(sess.WorkspacePath, c.Query("path"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
+		return
+	}
+	if bytes.IndexByte(raw, 0) >= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "binary file cannot be previewed"})
+		return
+	}
+	if len(raw) > 200*1024 {
+		raw = raw[:200*1024]
+	}
+	c.JSON(http.StatusOK, gin.H{"path": c.Query("path"), "content": string(raw)})
+}
+
+func (s *Server) workspaceDiff(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	diffOut := ""
+	if _, err := os.Stat(filepath.Join(sess.WorkspacePath, ".git")); err == nil {
+		cmd := exec.Command("git", "-C", sess.WorkspacePath, "diff", "--no-color")
+		out, _ := cmd.Output()
+		statusCmd := exec.Command("git", "-C", sess.WorkspacePath, "status", "--short")
+		stOut, _ := statusCmd.Output()
+		diffOut = strings.TrimSpace(string(stOut) + "\n\n" + string(out))
+	}
+	c.JSON(http.StatusOK, gin.H{"diff": diffOut})
+}
+
+func initWorkspace(wsPath string) error {
+	if err := os.MkdirAll(wsPath, 0o755); err != nil {
+		return err
+	}
+	// Seed a tiny starter README if empty and initialize git for live diff view.
+	readme := filepath.Join(wsPath, "README.md")
+	if _, err := os.Stat(readme); os.IsNotExist(err) {
+		_ = os.WriteFile(readme, []byte("# Session Workspace\n\nAsk the agent to inspect, create, or test files here.\n"), 0o644)
+	}
+	if _, err := os.Stat(filepath.Join(wsPath, ".git")); os.IsNotExist(err) {
+		_ = exec.Command("git", "-C", wsPath, "init").Run()
+		_ = exec.Command("git", "-C", wsPath, "config", "user.email", "sandbox@local").Run()
+		_ = exec.Command("git", "-C", wsPath, "config", "user.name", "Sandbox").Run()
+		_ = exec.Command("git", "-C", wsPath, "add", ".").Run()
+		_ = exec.Command("git", "-C", wsPath, "commit", "-m", "init workspace").Run()
+	}
+	return nil
+}

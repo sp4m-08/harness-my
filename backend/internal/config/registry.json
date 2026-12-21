@@ -1,0 +1,82 @@
+{
+  "models": [
+    {
+      "id": "openai/gpt-4o-mini",
+      "provider": "openrouter",
+      "display_name": "GPT-4o Mini (OpenRouter)",
+      "context_window": 128000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "anthropic/claude-sonnet-4",
+      "provider": "openrouter",
+      "display_name": "Claude Sonnet 4 (OpenRouter)",
+      "context_window": 200000,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "google/gemini-2.5-flash",
+      "provider": "openrouter",
+      "display_name": "Gemini 2.5 Flash (OpenRouter)",
+      "context_window": 1000000,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "openai/o3-mini",
+      "provider": "openrouter",
+      "display_name": "o3-mini (OpenRouter)",
+      "context_window": 200000,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "deepseek/deepseek-r1",
+      "provider": "openrouter",
+      "display_name": "DeepSeek R1 (OpenRouter)",
+      "context_window": 64000,
+      "supports_tools": false,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "gpt-4o-mini",
+      "provider": "openai",
+      "display_name": "GPT-4o Mini (OpenAI-Compatible)",
+      "context_window": 128000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    }
+  ],
+  "modes": [
+    {
+      "name": "ask",
+      "description": "Conversational Q&A with no workspace tool access.",
+      "allowed_permissions": [],
+      "require_approval_for": [],
+      "require_plan_approval": false,
+      "system_hint": "You are in Ask mode. Answer questions directly. You do not have access to workspace tools."
+    },
+    {
+      "name": "plan",
+      "description": "Read-only exploration to inspect files and propose a clear plan for user approval.",
+      "allowed_permissions": ["read"],
+      "require_approval_for": [],
+      "require_plan_approval": true,
+      "system_hint": "You are in Plan mode. Inspect the workspace using read-only tools and present a clear, step-by-step implementation plan."
+    },
+    {
+      "name": "action",
+      "description": "Full coding mode with read, write, and sandboxed command execution.",
+      "allowed_permissions": ["read", "write", "execute"],
+      "require_approval_for": ["write", "execute"],
+      "require_plan_approval": false,
+      "system_hint": "You are in Action mode. Inspect before editing, make minimal clean changes, and verify your work with tests."
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "harness-custom",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build:backend": "cd backend && go build -o ../bin/server.exe ./cmd/server && go build -o ../bin/cli.exe ./cmd/cli",
+    "build:frontend": "cd frontend && npm run build",
+    "build": "npm run build:backend && npm run build:frontend",
+    "test:backend": "cd backend && go test ./...",
+    "test:frontend": "cd frontend && npm run build",
+    "test": "npm run test:backend && npm run test:frontend",
+    "dev:backend": "cd backend && go run ./cmd/server",
+    "dev:frontend": "cd frontend && npm run dev"
+  },
+  "dependencies": {
+    "@neon/config": "^1.18.1",
+    "@neon/env": "^2.1.30"
+  }
+}
