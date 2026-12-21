@@ -6,6 +6,8 @@ import {
   EyeOff,
   KeyRound,
   LogOut,
+  Mic,
+  MicOff,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -13,6 +15,8 @@ import {
   ShieldCheck,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +29,7 @@ import {
 import { ToolCallCard } from "@/components/chat/ToolCallCard";
 import { WorkspacePanel } from "@/components/workspace/WorkspacePanel";
 import { ApiKeyModal } from "@/components/session/ApiKeyModal";
+import { useVoiceMode } from "@/hooks/useVoiceMode";
 import { api } from "@/lib/api";
 import type {
   APIKeyMeta,
@@ -278,7 +283,25 @@ export default function App() {
     });
 
     onEvent("done", () => {
-      loadSessionDetail(activeId).catch(() => {});
+      api
+        .getSession(activeId)
+        .then((detail) => {
+          setActiveSession(detail.session);
+          setMessages(detail.messages);
+          setToolCalls(detail.tool_calls);
+          setApprovals(detail.approvals);
+          setUsage(detail.usage);
+          setStreamText("");
+          setStreamReasoning("");
+          loadWorkspace(activeId).catch(() => {});
+          const lastAssistant = [...detail.messages]
+            .reverse()
+            .find((m) => m.role === "assistant" && m.content.trim());
+          if (lastAssistant) {
+            voice.speak(lastAssistant.content);
+          }
+        })
+        .catch(() => {});
       refreshMeta().catch(() => {});
     });
 
@@ -391,29 +414,36 @@ export default function App() {
     }
   };
 
+  const sendPromptText = useCallback(
+    async (raw: string) => {
+      const text = raw.trim();
+      if (!activeSession || !text) return;
+      setErrorBanner(null);
+      setShowChatOverlay(true);
+      setPromptInput("");
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `local_${Date.now()}`,
+          session_id: activeSession.id,
+          seq: prev.length + 1,
+          role: "user",
+          content: text,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+      try {
+        await api.sendMessage(activeSession.id, text);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : "Failed to send");
+      }
+    },
+    [activeSession],
+  );
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeSession || !promptInput.trim()) return;
-    setErrorBanner(null);
-    setShowChatOverlay(true);
-    const text = promptInput.trim();
-    setPromptInput("");
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `local_${Date.now()}`,
-        session_id: activeSession.id,
-        seq: prev.length + 1,
-        role: "user",
-        content: text,
-        created_at: new Date().toISOString(),
-      },
-    ]);
-    try {
-      await api.sendMessage(activeSession.id, text);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Failed to send");
-    }
+    await sendPromptText(promptInput);
   };
 
   const handleSelectFile = async (path: string) => {
@@ -427,8 +457,18 @@ export default function App() {
     activeSession?.status === "running" ||
     activeSession?.status === "awaiting_approval";
 
-  const derivedParticleState: ParticleAgentState =
-    !isRunning && promptInput.trim().length > 0
+  const voice = useVoiceMode({
+    paused: !activeSession || isRunning,
+    onInterimTranscript: (text) => setPromptInput(text),
+    onFinalTranscript: (text) => {
+      void sendPromptText(text);
+    },
+    onError: (msg) => setErrorBanner(msg),
+  });
+
+  const derivedParticleState: ParticleAgentState = voice.active
+    ? "listening"
+    : !isRunning && promptInput.trim().length > 0
       ? "listening"
       : agentVisualState;
 
@@ -704,6 +744,48 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                <Button
+                  type="button"
+                  variant={voice.active ? "default" : "outline"}
+                  size="sm"
+                  onClick={voice.toggle}
+                  title={
+                    voice.active
+                      ? "Disable Voice Mode"
+                      : "Enable Voice Mode (listening animation + mic input)"
+                  }
+                >
+                  {voice.active ? (
+                    <>
+                      <Mic className="h-3.5 w-3.5 animate-pulse" />
+                      Voice: On
+                    </>
+                  ) : (
+                    <>
+                      <MicOff className="h-3.5 w-3.5" />
+                      Voice
+                    </>
+                  )}
+                </Button>
+                {voice.active && (
+                  <Button
+                    type="button"
+                    variant={voice.speakReplies ? "secondary" : "ghost"}
+                    size="icon"
+                    onClick={() => voice.setSpeakReplies((v) => !v)}
+                    title={
+                      voice.speakReplies
+                        ? "Disable spoken replies"
+                        : "Read assistant replies aloud"
+                    }
+                  >
+                    {voice.speakReplies ? (
+                      <Volume2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <VolumeX className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                )}
                 <Badge variant="outline" className="capitalize">
                   {derivedParticleState}
                 </Badge>
@@ -876,13 +958,28 @@ export default function App() {
               onSubmit={handleSend}
               className="relative z-10 flex gap-2 border-t border-zinc-800/80 bg-zinc-950/80 p-3 backdrop-blur-md"
             >
+              <Button
+                type="button"
+                variant={voice.active ? "default" : "outline"}
+                size="icon"
+                onClick={voice.toggle}
+                title={voice.active ? "Stop Voice Mode" : "Start Voice Mode"}
+              >
+                {voice.active ? (
+                  <Mic className="h-4 w-4 animate-pulse" />
+                ) : (
+                  <MicOff className="h-4 w-4" />
+                )}
+              </Button>
               <Input
                 value={promptInput}
                 onChange={(e) => setPromptInput(e.target.value)}
                 placeholder={
-                  keys.length === 0
-                    ? "Add an API key in Settings first, then describe your coding task..."
-                    : "Describe a coding task for the agent..."
+                  voice.active
+                    ? "Voice mode active — speak your task (or type)..."
+                    : keys.length === 0
+                      ? "Add an API key in Settings first, then describe your coding task..."
+                      : "Describe a coding task for the agent..."
                 }
                 disabled={isRunning}
               />
