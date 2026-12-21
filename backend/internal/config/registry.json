@@ -1,19 +1,49 @@
 {
   "models": [
     {
-      "id": "google/gemma-4-31b-it:free",
+      "id": "openrouter/free",
       "provider": "openrouter",
-      "display_name": "Gemma 4 31B (Free)",
+      "display_name": "Auto Free Router (OpenRouter)",
       "tier": "free",
-      "context_window": 262144,
+      "context_window": 256000,
       "supports_tools": true,
       "supports_reasoning": true,
       "reasoning_efforts": ["low", "medium", "high"]
     },
     {
-      "id": "google/gemma-4-26b-a4b-it:free",
+      "id": "nvidia/nemotron-3.5-lightning:free",
       "provider": "openrouter",
-      "display_name": "Gemma 4 26B A4B (Free)",
+      "display_name": "Nemotron 3.5 Lightning (Free)",
+      "tier": "free",
+      "context_window": 1000000,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "nvidia/nemotron-3.5-super-vl:free",
+      "provider": "openrouter",
+      "display_name": "Nemotron 3.5 Super VL (Free)",
+      "tier": "free",
+      "context_window": 1000000,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "provider": "openrouter",
+      "display_name": "Nemotron 3 Nano 30B (Free)",
+      "tier": "free",
+      "context_window": 256000,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "google/gemma-4-31b-it:free",
+      "provider": "openrouter",
+      "display_name": "Gemma 4 31B (Free)",
       "tier": "free",
       "context_window": 262144,
       "supports_tools": true,
@@ -29,25 +59,6 @@
       "supports_tools": true,
       "supports_reasoning": true,
       "reasoning_efforts": ["low", "medium", "high"]
-    },
-    {
-      "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
-      "provider": "openrouter",
-      "display_name": "Nemotron 3 Ultra 550B (Free)",
-      "tier": "free",
-      "context_window": 1000000,
-      "supports_tools": true,
-      "supports_reasoning": true,
-      "reasoning_efforts": ["low", "medium", "high"]
-    },
-    {
-      "id": "scaledown/toolcall-fast:free",
-      "provider": "openrouter",
-      "display_name": "Toolcall Fast (Free)",
-      "tier": "free",
-      "context_window": 100000,
-      "supports_tools": true,
-      "supports_reasoning": false
     },
     {
       "id": "openai/gpt-4o-mini",

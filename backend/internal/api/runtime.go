@@ -212,6 +212,10 @@ func (r *SessionRuntime) executeRun(ctx context.Context, sess store.Session, pro
 		Type: "session.status",
 		Data: map[string]any{"status": finalStatus, "mode": sess.Mode, "reason": res.StopReason},
 	})
+	r.broker.Publish(sess.ID, agent.AgentEvent{
+		Type: "done",
+		Data: map[string]any{"stop_reason": res.StopReason},
+	})
 }
 
 type runtimeSink struct {
@@ -252,6 +256,9 @@ func (s *runtimeSink) Emit(_ context.Context, ev agent.AgentEvent) {
 			ReasoningTokens:  rt,
 			TotalTokens:      tt,
 		})
+	case "done":
+		// Hold "done" until executeRun finishes persisting messages and final session status.
+		return
 	}
 	s.rt.broker.Publish(s.sessionID, ev)
 }

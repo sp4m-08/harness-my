@@ -44,6 +44,9 @@ func main() {
 		log.Fatalf("apply migrations: %v", err)
 	}
 	st, err := store.OpenPool(ctx, cfg.DatabaseURL)
+	if err == nil {
+		_ = st.ResetStaleSessions(ctx)
+	}
 	cancel()
 	if err != nil {
 		log.Fatalf("connect database pool: %v", err)

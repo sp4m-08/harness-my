@@ -254,6 +254,16 @@ func (s *Store) UpdateSessionStatus(ctx context.Context, sessionID, status, summ
 	return err
 }
 
+func (s *Store) ResetStaleSessions(ctx context.Context) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE sessions
+		SET status = 'idle',
+		    updated_at = now()
+		WHERE status IN ('running', 'awaiting_approval')
+	`)
+	return err
+}
+
 func (s *Store) DeleteSession(ctx context.Context, sessionID, userID string) error {
 	tag, err := s.Pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1 AND user_id = $2`, sessionID, userID)
 	if err != nil {

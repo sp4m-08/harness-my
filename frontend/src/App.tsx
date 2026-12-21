@@ -279,7 +279,12 @@ export default function App() {
 
     onEvent("error", (d) => {
       setErrorBanner(d.message || "Agent error");
-      if (!d.retryable) setAgentVisualState("error");
+      if (!d.retryable) {
+        setAgentVisualState("error");
+        setActiveSession((prev) =>
+          prev ? { ...prev, status: "error" } : prev,
+        );
+      }
     });
 
     onEvent("done", () => {
@@ -369,7 +374,7 @@ export default function App() {
     const res = await api.createSession({
       title: `Session ${sessions.length + 1}`,
       provider: defaultModel?.provider ?? "openrouter",
-      model_id: defaultModel?.id ?? "google/gemma-4-31b-it:free",
+      model_id: defaultModel?.id ?? "openrouter/free",
       mode: "action",
       auto_approve: false,
     });
