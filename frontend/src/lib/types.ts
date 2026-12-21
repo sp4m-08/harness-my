@@ -2,6 +2,7 @@ export interface ModelSpec {
   id: string;
   provider: string;
   display_name: string;
+  tier: "free" | "paid";
   context_window: number;
   supports_tools: boolean;
   supports_reasoning: boolean;

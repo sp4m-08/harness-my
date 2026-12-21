@@ -15,6 +15,7 @@ type ModelSpec struct {
 	ID                string   `json:"id"`
 	Provider          string   `json:"provider"`
 	DisplayName       string   `json:"display_name"`
+	Tier              string   `json:"tier"` // "free" or "paid"
 	ContextWindow     int      `json:"context_window"`
 	SupportsTools     bool     `json:"supports_tools"`
 	SupportsReasoning bool     `json:"supports_reasoning"`

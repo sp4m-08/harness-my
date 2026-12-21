@@ -1,46 +1,80 @@
 {
   "models": [
     {
-      "id": "openai/gpt-4o-mini",
+      "id": "google/gemma-4-31b-it:free",
       "provider": "openrouter",
-      "display_name": "GPT-4o Mini (OpenRouter)",
-      "context_window": 128000,
-      "supports_tools": true,
-      "supports_reasoning": false
-    },
-    {
-      "id": "anthropic/claude-sonnet-4",
-      "provider": "openrouter",
-      "display_name": "Claude Sonnet 4 (OpenRouter)",
-      "context_window": 200000,
+      "display_name": "Gemma 4 31B (Free)",
+      "tier": "free",
+      "context_window": 262144,
       "supports_tools": true,
       "supports_reasoning": true,
       "reasoning_efforts": ["low", "medium", "high"]
     },
     {
-      "id": "google/gemini-2.5-flash",
+      "id": "google/gemma-4-26b-a4b-it:free",
       "provider": "openrouter",
-      "display_name": "Gemini 2.5 Flash (OpenRouter)",
+      "display_name": "Gemma 4 26B A4B (Free)",
+      "tier": "free",
+      "context_window": 262144,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "z-ai/glm-5.3:free",
+      "provider": "openrouter",
+      "display_name": "GLM 5.3 (Free)",
+      "tier": "free",
+      "context_window": 1048576,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "provider": "openrouter",
+      "display_name": "Nemotron 3 Ultra 550B (Free)",
+      "tier": "free",
       "context_window": 1000000,
       "supports_tools": true,
       "supports_reasoning": true,
       "reasoning_efforts": ["low", "medium", "high"]
     },
     {
-      "id": "openai/o3-mini",
+      "id": "scaledown/toolcall-fast:free",
       "provider": "openrouter",
-      "display_name": "o3-mini (OpenRouter)",
-      "context_window": 200000,
+      "display_name": "Toolcall Fast (Free)",
+      "tier": "free",
+      "context_window": 100000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "openai/gpt-4o-mini",
+      "provider": "openrouter",
+      "display_name": "GPT-4o Mini (OpenRouter)",
+      "tier": "paid",
+      "context_window": 128000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.5",
+      "provider": "openrouter",
+      "display_name": "Claude Sonnet 5.5 (OpenRouter)",
+      "tier": "paid",
+      "context_window": 1000000,
       "supports_tools": true,
       "supports_reasoning": true,
       "reasoning_efforts": ["low", "medium", "high"]
     },
     {
-      "id": "deepseek/deepseek-r1",
+      "id": "qwen/qwen3.8-flash",
       "provider": "openrouter",
-      "display_name": "DeepSeek R1 (OpenRouter)",
-      "context_window": 64000,
-      "supports_tools": false,
+      "display_name": "Qwen 3.8 Flash (OpenRouter)",
+      "tier": "paid",
+      "context_window": 1000000,
+      "supports_tools": true,
       "supports_reasoning": true,
       "reasoning_efforts": ["low", "medium", "high"]
     },
@@ -48,6 +82,7 @@
       "id": "gpt-4o-mini",
       "provider": "openai",
       "display_name": "GPT-4o Mini (OpenAI-Compatible)",
+      "tier": "paid",
       "context_window": 128000,
       "supports_tools": true,
       "supports_reasoning": false

@@ -2,8 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   Check,
+  Eye,
+  EyeOff,
   KeyRound,
   LogOut,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Send,
   ShieldCheck,
@@ -45,6 +49,9 @@ export default function App() {
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [keys, setKeys] = useState<APIKeyMeta[]>([]);
   const [keysModalOpen, setKeysModalOpen] = useState(false);
+  const [tierFilter, setTierFilter] = useState<"all" | "free" | "paid">("all");
+  const [showWorkspacePanel, setShowWorkspacePanel] = useState(true);
+  const [showChatOverlay, setShowChatOverlay] = useState(true);
 
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState<string | null>(() =>
@@ -138,7 +145,9 @@ export default function App() {
     }
     localStorage.setItem("activeSessionId", activeId);
     loadSessionDetail(activeId).catch((err) =>
-      setErrorBanner(err instanceof Error ? err.message : "Failed to load session"),
+      setErrorBanner(
+        err instanceof Error ? err.message : "Failed to load session",
+      ),
     );
   }, [user, activeId, loadSessionDetail]);
 
@@ -190,9 +199,13 @@ export default function App() {
 
     onEvent("tool.call_started", (d) => {
       const name = d.name as string;
-      if (name === "read_file" || name === "list_files") setAgentVisualState("reading");
-      else if (name === "search") setAgentVisualState("research");
-      else setAgentVisualState("analyse");
+      if (name === "read_file" || name === "list_files") {
+        setAgentVisualState("reading");
+      } else if (name === "search") {
+        setAgentVisualState("research");
+      } else {
+        setAgentVisualState("analyse");
+      }
 
       setToolCalls((prev) => [
         ...prev,
@@ -287,6 +300,15 @@ export default function App() {
     );
   }, [registry, activeSession]);
 
+  const freeModels = useMemo(
+    () => (registry?.models ?? []).filter((m) => m.tier === "free"),
+    [registry],
+  );
+  const paidModels = useMemo(
+    () => (registry?.models ?? []).filter((m) => m.tier !== "free"),
+    [registry],
+  );
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -299,16 +321,26 @@ export default function App() {
       const list = await refreshMeta();
       setActiveId(list[0]?.id || null);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Authentication failed");
+      setAuthError(
+        err instanceof Error ? err.message : "Authentication failed",
+      );
     }
   };
 
   const handleNewSession = async () => {
-    const defaultModel = registry?.models[0];
+    const preferredPool =
+      tierFilter === "paid"
+        ? paidModels
+        : tierFilter === "free"
+          ? freeModels
+          : freeModels.length > 0
+            ? freeModels
+            : (registry?.models ?? []);
+    const defaultModel = preferredPool[0] ?? registry?.models[0];
     const res = await api.createSession({
       title: `Session ${sessions.length + 1}`,
       provider: defaultModel?.provider ?? "openrouter",
-      model_id: defaultModel?.id ?? "openai/gpt-4o-mini",
+      model_id: defaultModel?.id ?? "google/gemma-4-31b-it:free",
       mode: "action",
       auto_approve: false,
     });
@@ -335,10 +367,29 @@ export default function App() {
     );
   };
 
+  const handleTierSwitch = (nextTier: "all" | "free" | "paid") => {
+    setTierFilter(nextTier);
+    if (!activeSession || nextTier === "all") return;
+    const pool = nextTier === "free" ? freeModels : paidModels;
+    const alreadyInTier = pool.some(
+      (m) =>
+        m.id === activeSession.model_id &&
+        m.provider === activeSession.provider,
+    );
+    if (!alreadyInTier && pool.length > 0) {
+      updateSettings({
+        provider: pool[0].provider,
+        model_id: pool[0].id,
+        reasoning_effort: "",
+      }).catch(() => {});
+    }
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeSession || !promptInput.trim()) return;
     setErrorBanner(null);
+    setShowChatOverlay(true);
     const text = promptInput.trim();
     setPromptInput("");
     setMessages((prev) => [
@@ -371,7 +422,9 @@ export default function App() {
     activeSession?.status === "awaiting_approval";
 
   const derivedParticleState: ParticleAgentState =
-    !isRunning && promptInput.trim().length > 0 ? "listening" : agentVisualState;
+    !isRunning && promptInput.trim().length > 0
+      ? "listening"
+      : agentVisualState;
 
   if (!authChecked) {
     return (
@@ -384,8 +437,8 @@ export default function App() {
   if (!user) {
     return (
       <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-black p-4">
-        <ParticleAgent state="idle" className="absolute inset-0 opacity-65" />
-        <div className="relative z-10 w-full max-w-sm rounded-2xl border border-zinc-800/90 bg-zinc-950/90 p-6 backdrop-blur-xl">
+        <ParticleAgent state="idle" className="absolute inset-0 opacity-75" />
+        <div className="relative z-10 w-full max-w-sm rounded-2xl border border-zinc-800/90 bg-zinc-950/85 p-6 backdrop-blur-xl">
           <div className="mb-4 flex items-center gap-2">
             <Bot className="h-5 w-5 text-zinc-100" />
             <h1 className="text-base font-semibold">Custom Agent Harness</h1>
@@ -431,11 +484,16 @@ export default function App() {
   }
 
   const pendingApprovals = approvals.filter((a) => a.decision === "pending");
+  const visibleMessages = messages.filter(
+    (m) =>
+      m.role === "user" ||
+      (m.role === "assistant" && (m.content || m.reasoning_content)),
+  );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-zinc-950 text-zinc-100">
+    <div className="flex h-screen w-screen overflow-hidden bg-black text-zinc-100">
       {/* Left Sidebar: Sessions */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950/95">
         <div className="flex items-center justify-between border-b border-zinc-800 p-3">
           <div className="flex items-center gap-2 text-xs font-semibold">
             <Bot className="h-4 w-4 text-zinc-200" />
@@ -509,12 +567,39 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Center: Controls + Chat */}
-      <main className="flex min-w-0 flex-1 flex-col">
+      {/* Main Screen: Full-screen ParticleAgent stage + floating controls & chat */}
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-black">
+        <ParticleAgent
+          state={activeSession ? derivedParticleState : "idle"}
+          className="absolute inset-0"
+        />
+
         {activeSession ? (
           <>
-            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2.5">
+            <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/75 px-4 py-2.5 backdrop-blur-md">
               <div className="flex flex-wrap items-center gap-2">
+                {/* Separate Free / Paid Model Tier Selector */}
+                <div
+                  role="group"
+                  aria-label="Model tier"
+                  className="flex h-8 items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]"
+                >
+                  {(["all", "free", "paid"] as const).map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => handleTierSwitch(tier)}
+                      className={`rounded-md px-2 py-1 capitalize transition-colors ${
+                        tierFilter === tier
+                          ? "bg-zinc-100 font-medium text-zinc-950"
+                          : "text-zinc-400 hover:text-zinc-100"
+                      }`}
+                    >
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+
                 <select
                   aria-label="Model"
                   value={`${activeSession.provider}::${activeSession.model_id}`}
@@ -524,11 +609,32 @@ export default function App() {
                   }}
                   className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs text-zinc-100"
                 >
-                  {registry?.models.map((m) => (
-                    <option key={`${m.provider}::${m.id}`} value={`${m.provider}::${m.id}`}>
-                      {m.display_name}
-                    </option>
-                  ))}
+                  {(tierFilter === "all" || tierFilter === "free") &&
+                    freeModels.length > 0 && (
+                      <optgroup label="Free Models">
+                        {freeModels.map((m) => (
+                          <option
+                            key={`${m.provider}::${m.id}`}
+                            value={`${m.provider}::${m.id}`}
+                          >
+                            {m.display_name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  {(tierFilter === "all" || tierFilter === "paid") &&
+                    paidModels.length > 0 && (
+                      <optgroup label="Paid Models">
+                        {paidModels.map((m) => (
+                          <option
+                            key={`${m.provider}::${m.id}`}
+                            value={`${m.provider}::${m.id}`}
+                          >
+                            {m.display_name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                 </select>
 
                 <select
@@ -557,13 +663,17 @@ export default function App() {
                     }
                     className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs text-zinc-100"
                   >
-                    {(activeModelSpec.reasoning_efforts ?? ["low", "medium", "high"]).map(
-                      (eff) => (
-                        <option key={eff} value={eff}>
-                          Effort: {eff}
-                        </option>
-                      ),
-                    )}
+                    {(
+                      activeModelSpec.reasoning_efforts ?? [
+                        "low",
+                        "medium",
+                        "high",
+                      ]
+                    ).map((eff) => (
+                      <option key={eff} value={eff}>
+                        Effort: {eff}
+                      </option>
+                    ))}
                   </select>
                 )}
 
@@ -584,12 +694,43 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                <Badge variant="outline" className="capitalize">
+                  {derivedParticleState}
+                </Badge>
                 <Badge variant="outline">
                   {usage.total_tokens.toLocaleString()} tok
                 </Badge>
                 {usage.context_pct ? (
                   <Badge variant="outline">{usage.context_pct}% ctx</Badge>
                 ) : null}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setShowChatOverlay((v) => !v)}
+                  title={showChatOverlay ? "Hide chat overlay" : "Show chat overlay"}
+                >
+                  {showChatOverlay ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setShowWorkspacePanel((v) => !v)}
+                  title={
+                    showWorkspacePanel
+                      ? "Hide files & diff panel"
+                      : "Show files & diff panel"
+                  }
+                >
+                  {showWorkspacePanel ? (
+                    <PanelRightClose className="h-3.5 w-3.5" />
+                  ) : (
+                    <PanelRightOpen className="h-3.5 w-3.5" />
+                  )}
+                </Button>
                 {isRunning && (
                   <Button
                     variant="destructive"
@@ -604,116 +745,126 @@ export default function App() {
             </header>
 
             {errorBanner && (
-              <div className="flex items-center justify-between border-b border-red-900/60 bg-red-950/40 px-4 py-2 text-xs text-red-300">
+              <div className="relative z-10 flex items-center justify-between border-b border-red-900/60 bg-red-950/70 px-4 py-2 text-xs text-red-200 backdrop-blur-md">
                 <span>{errorBanner}</span>
                 <button
                   type="button"
                   onClick={() => setErrorBanner(null)}
-                  className="text-red-400 hover:text-red-200"
+                  className="text-red-300 hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}
 
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-              {messages
-                .filter((m) => m.role === "user" || (m.role === "assistant" && (m.content || m.reasoning_content)))
-                .map((m) => (
-                  <div
-                    key={m.id}
-                    className={`rounded-2xl px-4 py-3 text-xs leading-relaxed ${
-                      m.role === "user"
-                        ? "ml-auto max-w-2xl bg-zinc-800 text-zinc-100"
-                        : "max-w-3xl border border-zinc-800 bg-zinc-900/50 text-zinc-200"
-                    }`}
-                  >
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                      {m.role}
+            {/* Pointer-events-none lets mouse hover reach ParticleAgent across open space */}
+            <div className="pointer-events-none relative z-10 min-h-0 flex-1 overflow-y-auto p-4">
+              {showChatOverlay && (
+                <div className="mx-auto flex max-w-3xl flex-col gap-3">
+                  {visibleMessages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`pointer-events-auto rounded-2xl px-4 py-3 text-xs leading-relaxed backdrop-blur-md ${
+                        m.role === "user"
+                          ? "ml-auto max-w-2xl border border-zinc-700/80 bg-zinc-800/80 text-zinc-100"
+                          : "max-w-3xl border border-zinc-800/90 bg-zinc-950/80 text-zinc-200"
+                      }`}
+                    >
+                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                        {m.role}
+                      </div>
+                      {m.reasoning_content && (
+                        <details className="mb-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-2">
+                          <summary className="cursor-pointer text-[11px] text-zinc-400">
+                            Reasoning
+                          </summary>
+                          <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-zinc-400">
+                            {m.reasoning_content}
+                          </pre>
+                        </details>
+                      )}
+                      <div className="whitespace-pre-wrap">{m.content}</div>
                     </div>
-                    {m.reasoning_content && (
-                      <details className="mb-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-2">
-                        <summary className="cursor-pointer text-[11px] text-zinc-400">
-                          Reasoning
-                        </summary>
-                        <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-zinc-400">
-                          {m.reasoning_content}
-                        </pre>
-                      </details>
-                    )}
-                    <div className="whitespace-pre-wrap">{m.content}</div>
-                  </div>
-                ))}
-
-              {toolCalls.length > 0 && (
-                <div className="max-w-3xl space-y-2">
-                  {toolCalls.map((tc) => (
-                    <ToolCallCard key={tc.call_id + tc.id} item={tc} />
                   ))}
-                </div>
-              )}
 
-              {(streamReasoning || streamText) && (
-                <div className="max-w-3xl rounded-2xl border border-zinc-700 bg-zinc-900/70 px-4 py-3 text-xs leading-relaxed">
-                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
-                    assistant (streaming)
-                  </div>
-                  {streamReasoning && (
-                    <pre className="mb-2 whitespace-pre-wrap rounded-lg bg-zinc-950 p-2 font-mono text-[11px] text-zinc-400">
-                      {streamReasoning}
-                    </pre>
+                  {toolCalls.length > 0 && (
+                    <div className="pointer-events-auto max-w-3xl space-y-2">
+                      {toolCalls.map((tc) => (
+                        <ToolCallCard key={tc.call_id + tc.id} item={tc} />
+                      ))}
+                    </div>
                   )}
-                  <div className="whitespace-pre-wrap text-zinc-100">
-                    {streamText}
-                  </div>
+
+                  {(streamReasoning || streamText) && (
+                    <div className="pointer-events-auto max-w-3xl rounded-2xl border border-zinc-700/90 bg-zinc-950/85 px-4 py-3 text-xs leading-relaxed backdrop-blur-md">
+                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                        assistant (streaming)
+                      </div>
+                      {streamReasoning && (
+                        <pre className="mb-2 whitespace-pre-wrap rounded-lg bg-zinc-950/80 p-2 font-mono text-[11px] text-zinc-400">
+                          {streamReasoning}
+                        </pre>
+                      )}
+                      <div className="whitespace-pre-wrap text-zinc-100">
+                        {streamText}
+                      </div>
+                    </div>
+                  )}
+
+                  {pendingApprovals.map((ap) => (
+                    <div
+                      key={ap.id}
+                      className="pointer-events-auto max-w-2xl rounded-2xl border border-amber-700/70 bg-amber-950/60 p-3 text-xs backdrop-blur-md"
+                    >
+                      <div className="mb-1 font-semibold text-amber-200">
+                        {ap.approval_type === "plan"
+                          ? "Approve Plan?"
+                          : `Approve ${ap.payload.tool_name} (${ap.payload.permission})?`}
+                      </div>
+                      {ap.payload.arguments ? (
+                        <pre className="mb-2 max-h-32 overflow-auto rounded-lg bg-zinc-950/90 p-2 font-mono text-[11px] text-zinc-300">
+                          {JSON.stringify(ap.payload.arguments, null, 2)}
+                        </pre>
+                      ) : null}
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            api.decideApproval(
+                              activeSession.id,
+                              ap.id,
+                              "approved",
+                            )
+                          }
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Approve
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() =>
+                            api.decideApproval(
+                              activeSession.id,
+                              ap.id,
+                              "rejected",
+                            )
+                          }
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                  <div ref={chatEndRef} />
                 </div>
               )}
-
-              {pendingApprovals.map((ap) => (
-                <div
-                  key={ap.id}
-                  className="max-w-2xl rounded-2xl border border-amber-700/60 bg-amber-950/30 p-3 text-xs"
-                >
-                  <div className="mb-1 font-semibold text-amber-200">
-                    {ap.approval_type === "plan"
-                      ? "Approve Plan?"
-                      : `Approve ${ap.payload.tool_name} (${ap.payload.permission})?`}
-                  </div>
-                  {ap.payload.arguments ? (
-                    <pre className="mb-2 max-h-32 overflow-auto rounded-lg bg-zinc-950 p-2 font-mono text-[11px] text-zinc-300">
-                      {JSON.stringify(ap.payload.arguments, null, 2)}
-                    </pre>
-                  ) : null}
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        api.decideApproval(activeSession.id, ap.id, "approved")
-                      }
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      Approve
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={() =>
-                        api.decideApproval(activeSession.id, ap.id, "rejected")
-                      }
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      Reject
-                    </Button>
-                  </div>
-                </div>
-              ))}
-
-              <div ref={chatEndRef} />
             </div>
 
             <form
               onSubmit={handleSend}
-              className="flex gap-2 border-t border-zinc-800 p-3"
+              className="relative z-10 flex gap-2 border-t border-zinc-800/80 bg-zinc-950/80 p-3 backdrop-blur-md"
             >
               <Input
                 value={promptInput}
@@ -732,11 +883,8 @@ export default function App() {
             </form>
           </>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-            <div className="relative h-64 w-64 overflow-hidden rounded-3xl border border-zinc-800 bg-black">
-              <ParticleAgent state="idle" className="absolute inset-0" />
-            </div>
-            <div className="max-w-sm space-y-2">
+          <div className="pointer-events-none relative z-10 flex flex-1 flex-col items-center justify-end gap-3 p-10 text-center">
+            <div className="pointer-events-auto max-w-sm space-y-2 rounded-2xl border border-zinc-800/80 bg-zinc-950/80 p-5 backdrop-blur-md">
               <h2 className="text-sm font-semibold">No active session</h2>
               <p className="text-xs text-zinc-400">
                 Create a coding session to launch an isolated workspace and run tasks with Ask, Plan, or Action mode.
@@ -750,10 +898,8 @@ export default function App() {
         )}
       </main>
 
-      {activeSession && (
+      {activeSession && showWorkspacePanel && (
         <WorkspacePanel
-          agentState={derivedParticleState}
-          agentLabel={activeSession.status}
           files={files}
           selectedPath={selectedPath}
           fileContent={fileContent}
