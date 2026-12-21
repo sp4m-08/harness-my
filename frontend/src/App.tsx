@@ -301,11 +301,17 @@ export default function App() {
   }, [registry, activeSession]);
 
   const freeModels = useMemo(
-    () => (registry?.models ?? []).filter((m) => m.tier === "free"),
+    () =>
+      (registry?.models ?? []).filter(
+        (m) => m.tier === "free" || m.id.endsWith(":free"),
+      ),
     [registry],
   );
   const paidModels = useMemo(
-    () => (registry?.models ?? []).filter((m) => m.tier !== "free"),
+    () =>
+      (registry?.models ?? []).filter(
+        (m) => m.tier !== "free" && !m.id.endsWith(":free"),
+      ),
     [registry],
   );
 
@@ -610,7 +616,7 @@ export default function App() {
                   className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs text-zinc-100"
                 >
                   {(tierFilter === "all" || tierFilter === "free") &&
-                    freeModels.length > 0 && (
+                    (freeModels.length > 0 ? (
                       <optgroup label="Free Models">
                         {freeModels.map((m) => (
                           <option
@@ -621,7 +627,11 @@ export default function App() {
                           </option>
                         ))}
                       </optgroup>
-                    )}
+                    ) : (
+                      <option value="" disabled>
+                        No free models loaded (restart backend)
+                      </option>
+                    ))}
                   {(tierFilter === "all" || tierFilter === "paid") &&
                     paidModels.length > 0 && (
                       <optgroup label="Paid Models">
