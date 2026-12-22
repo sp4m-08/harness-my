@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"os"
 	"os/exec"
@@ -84,6 +86,8 @@ func NewRouter(cfg config.Config, reg config.Registry, st *store.Store, rt *Sess
 			protected.GET("/sessions/:id/files", s.listWorkspaceFiles)
 			protected.GET("/sessions/:id/files/content", s.readWorkspaceFile)
 			protected.GET("/sessions/:id/diff", s.workspaceDiff)
+			protected.GET("/sessions/:id/preview/file/*filepath", s.servePreviewFile)
+			protected.POST("/sessions/:id/preview/capture", s.captureGUIPreview)
 		}
 	}
 
@@ -284,6 +288,7 @@ func (s *Server) createSession(c *gin.Context) {
 		ModelID         string `json:"model_id"`
 		Mode            string `json:"mode"`
 		ReasoningEffort string `json:"reasoning_effort"`
+		PonytailLevel   string `json:"ponytail_level"`
 		AutoApprove     bool   `json:"auto_approve"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -294,7 +299,7 @@ func (s *Server) createSession(c *gin.Context) {
 		body.Provider = "openrouter"
 	}
 	if body.ModelID == "" {
-		body.ModelID = "openai/gpt-4o-mini"
+		body.ModelID = "google/gemma-4-31b-it:free"
 	}
 	if body.Mode == "" {
 		body.Mode = "action"
@@ -302,6 +307,7 @@ func (s *Server) createSession(c *gin.Context) {
 	if body.Title == "" {
 		body.Title = "New coding session"
 	}
+	ponytail := validatePonytail(body.PonytailLevel)
 
 	modelSpec, ok := s.registry.FindModel(body.Provider, body.ModelID)
 	if !ok {
@@ -336,6 +342,7 @@ func (s *Server) createSession(c *gin.Context) {
 		ModelID:         modelSpec.ID,
 		Mode:            body.Mode,
 		ReasoningEffort: effort,
+		PonytailLevel:   ponytail,
 		AutoApprove:     body.AutoApprove,
 		WorkspacePath:   wsPath,
 		Status:          "idle",
@@ -389,6 +396,7 @@ func (s *Server) updateSession(c *gin.Context) {
 		ModelID         *string `json:"model_id"`
 		Mode            *string `json:"mode"`
 		ReasoningEffort *string `json:"reasoning_effort"`
+		PonytailLevel   *string `json:"ponytail_level"`
 		AutoApprove     *bool   `json:"auto_approve"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -416,6 +424,10 @@ func (s *Server) updateSession(c *gin.Context) {
 	if body.ReasoningEffort != nil {
 		effort = *body.ReasoningEffort
 	}
+	ponytail := sess.PonytailLevel
+	if body.PonytailLevel != nil {
+		ponytail = validatePonytail(*body.PonytailLevel)
+	}
 	autoApprove := sess.AutoApprove
 	if body.AutoApprove != nil {
 		autoApprove = *body.AutoApprove
@@ -434,7 +446,7 @@ func (s *Server) updateSession(c *gin.Context) {
 		effort = ""
 	}
 
-	updated, err := s.store.UpdateSessionSettings(c.Request.Context(), sess.ID, sess.UserID, title, modelSpec.Provider, modelSpec.ID, mode, effort, autoApprove)
+	updated, err := s.store.UpdateSessionSettings(c.Request.Context(), sess.ID, sess.UserID, title, modelSpec.Provider, modelSpec.ID, mode, effort, ponytail, autoApprove)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update session"})
 		return
@@ -643,6 +655,105 @@ func (s *Server) workspaceDiff(c *gin.Context) {
 		diffOut = strings.TrimSpace(string(stOut) + "\n\n" + string(out))
 	}
 	c.JSON(http.StatusOK, gin.H{"diff": diffOut})
+}
+
+func validatePonytail(level string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "lite", "full", "ultra", "off":
+		return strings.ToLower(strings.TrimSpace(level))
+	default:
+		return "full"
+	}
+}
+
+func (s *Server) servePreviewFile(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	rel := strings.TrimPrefix(c.Param("filepath"), "/")
+	if rel == "" {
+		rel = "index.html"
+	}
+	target, err := tools.SafeResolve(sess.WorkspacePath, rel)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(target))
+	ctype := mime.TypeByExtension(ext)
+	switch ext {
+	case ".html", ".htm":
+		ctype = "text/html; charset=utf-8"
+		c.Header("Content-Security-Policy", "sandbox allow-scripts")
+	case ".js", ".mjs":
+		ctype = "application/javascript; charset=utf-8"
+	case ".css":
+		ctype = "text/css; charset=utf-8"
+	case ".png":
+		ctype = "image/png"
+	case ".svg":
+		ctype = "image/svg+xml"
+	}
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, ctype, raw)
+}
+
+func (s *Server) captureGUIPreview(c *gin.Context) {
+	sess, err := s.store.GetSessionForUser(c.Request.Context(), c.Param("id"), c.GetString("userID"))
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+		return
+	}
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Path) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
+		return
+	}
+	target, err := tools.SafeResolve(sess.WorkspacePath, body.Path)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if _, err := os.Stat(target); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "script not found"})
+		return
+	}
+	rel, _ := filepath.Rel(sess.WorkspacePath, target)
+	rel = filepath.ToSlash(rel)
+
+	if _, err := s.runtime.sandbox.EnsureStarted(c.Request.Context(), sess.ID, sess.WorkspacePath); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	cmd := fmt.Sprintf(
+		"Xvfb :99 -screen 0 800x600x24 -nolisten tcp >/tmp/xvfb.log 2>&1 & XPID=$!; sleep 1; DISPLAY=:99 python3 %q >/tmp/gui.log 2>&1 & APID=$!; sleep 2; DISPLAY=:99 import -window root .preview.png 2>/tmp/imp.log; RC=$?; kill $APID $XPID 2>/dev/null || true; if [ $RC -ne 0 ]; then cat /tmp/gui.log /tmp/imp.log /tmp/xvfb.log; exit $RC; fi",
+		rel,
+	)
+	res, err := s.runtime.sandbox.Exec(c.Request.Context(), sess.ID, cmd, 15*time.Second)
+	if err != nil || res.ExitCode != 0 {
+		msg := res.Output
+		if err != nil {
+			msg = err.Error()
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to render GUI preview: " + strings.TrimSpace(msg)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"image_url": fmt.Sprintf("/api/sessions/%s/preview/file/.preview.png?t=%d", sess.ID, time.Now().UnixMilli()),
+	})
 }
 
 func initWorkspace(wsPath string) error {

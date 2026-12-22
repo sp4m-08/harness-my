@@ -108,8 +108,9 @@ func (listFilesTool) Execute(_ context.Context, execCtx ExecutionContext, raw js
 	if len(entries) >= maxEntries {
 		out += "\n... [listing capped at 300 entries]"
 	}
+	out, savedChars := CompactOutput(out)
 	out, truncated := TruncateOutput(out, MaxToolOutputChars)
-	return Result{Output: out, IsTruncated: truncated}, nil
+	return Result{Output: out, IsTruncated: truncated, SavedTokens: savedChars / 4}, nil
 }
 
 // 2. read_file
@@ -276,8 +277,9 @@ func (searchTool) Execute(_ context.Context, execCtx ExecutionContext, raw json.
 	if len(matches) > 0 {
 		out = strings.Join(matches, "\n")
 	}
+	out, savedChars := CompactOutput(out)
 	out, truncated := TruncateOutput(out, MaxToolOutputChars)
-	return Result{Output: out, IsTruncated: truncated}, nil
+	return Result{Output: out, IsTruncated: truncated, SavedTokens: savedChars / 4}, nil
 }
 
 // 4. write_file
@@ -299,7 +301,7 @@ func (writeFileTool) Schema() map[string]any {
 	}
 }
 
-func (writeFileTool) Execute(_ context.Context, execCtx ExecutionContext, raw json.RawMessage) (Result, error) {
+func (writeFileTool) Execute(ctx context.Context, execCtx ExecutionContext, raw json.RawMessage) (Result, error) {
 	var args struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
@@ -322,8 +324,12 @@ func (writeFileTool) Execute(_ context.Context, execCtx ExecutionContext, raw js
 	}
 	rel, _ := filepath.Rel(execCtx.WorkspaceRoot, target)
 	rel = filepath.ToSlash(rel)
+	out := fmt.Sprintf("Wrote %d bytes to %s", len(args.Content), rel)
+	if check := checkSyntaxInSandbox(ctx, execCtx, rel); check != "" {
+		out += "\n" + check
+	}
 	return Result{
-		Output:       fmt.Sprintf("Wrote %d bytes to %s", len(args.Content), rel),
+		Output:       out,
 		ChangedPaths: []string{rel},
 	}, nil
 }
@@ -349,7 +355,7 @@ func (editFileTool) Schema() map[string]any {
 	}
 }
 
-func (editFileTool) Execute(_ context.Context, execCtx ExecutionContext, raw json.RawMessage) (Result, error) {
+func (editFileTool) Execute(ctx context.Context, execCtx ExecutionContext, raw json.RawMessage) (Result, error) {
 	var args struct {
 		Path       string `json:"path"`
 		OldText    string `json:"old_text"`
@@ -384,8 +390,12 @@ func (editFileTool) Execute(_ context.Context, execCtx ExecutionContext, raw jso
 	}
 	rel, _ := filepath.Rel(execCtx.WorkspaceRoot, target)
 	rel = filepath.ToSlash(rel)
+	out := fmt.Sprintf("Updated %s (%d replacement(s))", rel, count)
+	if check := checkSyntaxInSandbox(ctx, execCtx, rel); check != "" {
+		out += "\n" + check
+	}
 	return Result{
-		Output:       fmt.Sprintf("Updated %s (%d replacement(s))", rel, count),
+		Output:       out,
 		ChangedPaths: []string{rel},
 	}, nil
 }
@@ -430,11 +440,41 @@ func (runCommandTool) Execute(ctx context.Context, execCtx ExecutionContext, raw
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	res, err := execCtx.Sandbox.Exec(ctx, execCtx.SessionID, args.Command, timeout)
+	cmdToRun := WrapWithRTK(args.Command)
+	res, err := execCtx.Sandbox.Exec(ctx, execCtx.SessionID, cmdToRun, timeout)
 	if err != nil {
 		return Result{}, err
 	}
-	formatted := fmt.Sprintf("exit_code=%d duration_ms=%d\n%s", res.ExitCode, res.DurationMs, res.Output)
+	compactedOut, savedChars := CompactOutput(res.Output)
+	formatted := fmt.Sprintf("exit_code=%d duration_ms=%d\n%s", res.ExitCode, res.DurationMs, compactedOut)
 	out, truncated := TruncateOutput(formatted, MaxToolOutputChars)
-	return Result{Output: out, IsTruncated: truncated}, nil
+	return Result{Output: out, IsTruncated: truncated, SavedTokens: savedChars / 4}, nil
+}
+
+func checkSyntaxInSandbox(ctx context.Context, execCtx ExecutionContext, relPath string) string {
+	if execCtx.Sandbox == nil {
+		return ""
+	}
+	var checkCmd string
+	switch strings.ToLower(filepath.Ext(relPath)) {
+	case ".py":
+		checkCmd = fmt.Sprintf("python3 -m py_compile %q", relPath)
+	case ".js", ".mjs":
+		checkCmd = fmt.Sprintf("node --check %q", relPath)
+	case ".go":
+		checkCmd = fmt.Sprintf("gofmt -e %q >/dev/null", relPath)
+	default:
+		return ""
+	}
+	if _, err := execCtx.Sandbox.EnsureStarted(ctx, execCtx.SessionID, execCtx.WorkspaceRoot); err != nil {
+		return ""
+	}
+	res, err := execCtx.Sandbox.Exec(ctx, execCtx.SessionID, checkCmd, 5*time.Second)
+	if err != nil {
+		return ""
+	}
+	if res.ExitCode != 0 {
+		return "[SYNTAX CHECK FAILED]\n" + strings.TrimSpace(res.Output)
+	}
+	return "[syntax ok]"
 }

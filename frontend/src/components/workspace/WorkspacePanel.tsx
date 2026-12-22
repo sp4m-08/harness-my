@@ -1,11 +1,21 @@
-import { useState } from "react";
-import { FileCode2, Folder, GitCompareArrows, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  FileCode2,
+  Folder,
+  GitCompareArrows,
+  Loader2,
+  MonitorPlay,
+  Play,
+  RefreshCw,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { WorkspaceFileNode } from "@/lib/types";
 
 interface WorkspacePanelProps {
   open: boolean;
+  sessionId: string | null;
   files: WorkspaceFileNode[];
   selectedPath: string | null;
   fileContent: string;
@@ -16,6 +26,7 @@ interface WorkspacePanelProps {
 
 export function WorkspacePanel({
   open,
+  sessionId,
   files,
   selectedPath,
   fileContent,
@@ -23,10 +34,73 @@ export function WorkspacePanel({
   onSelectFile,
   onRefresh,
 }: WorkspacePanelProps) {
-  const [tab, setTab] = useState<"files" | "diff">("files");
-  const visibleFiles = files.filter(
-    (f) => !f.path.includes("__pycache__") && !f.path.endsWith(".pyc"),
+  const [tab, setTab] = useState<"files" | "diff" | "preview">("files");
+  const [selectedPy, setSelectedPy] = useState("");
+  const [capturing, setCapturing] = useState(false);
+  const [previewErr, setPreviewErr] = useState<string | null>(null);
+  const [previewNonce, setPreviewNonce] = useState(0);
+
+  const visibleFiles = useMemo(
+    () =>
+      files.filter(
+        (f) =>
+          !f.path.includes("__pycache__") &&
+          !f.path.endsWith(".pyc") &&
+          f.path !== ".preview.png",
+      ),
+    [files],
   );
+
+  const htmlFile = useMemo(() => {
+    const index = files.find(
+      (f) => !f.is_dir && f.path.toLowerCase() === "index.html",
+    );
+    if (index) return index.path;
+    return files.find((f) => !f.is_dir && f.path.endsWith(".html"))?.path ?? null;
+  }, [files]);
+
+  const pyFiles = useMemo(
+    () =>
+      files
+        .filter((f) => !f.is_dir && f.path.endsWith(".py"))
+        .map((f) => f.path),
+    [files],
+  );
+
+  const hasPreviewPng = useMemo(
+    () => files.some((f) => !f.is_dir && f.path === ".preview.png"),
+    [files],
+  );
+
+  useEffect(() => {
+    if (pyFiles.length === 0) {
+      setSelectedPy("");
+      return;
+    }
+    if (!selectedPy || !pyFiles.includes(selectedPy)) {
+      const gui = pyFiles.find((p) => p.toLowerCase().includes("gui"));
+      setSelectedPy(gui ?? pyFiles[0]);
+    }
+  }, [pyFiles, selectedPy]);
+
+  const handleCapture = async () => {
+    if (!sessionId || !selectedPy) return;
+    setCapturing(true);
+    setPreviewErr(null);
+    try {
+      await api.capturePreview(sessionId, selectedPy);
+      setPreviewNonce(Date.now());
+      onRefresh();
+    } catch (err) {
+      setPreviewErr(
+        err instanceof Error ? err.message : "Failed to render GUI preview",
+      );
+    } finally {
+      setCapturing(false);
+    }
+  };
+
+  const tabIdx = tab === "files" ? 0 : tab === "diff" ? 1 : 2;
 
   return (
     <aside
@@ -38,42 +112,59 @@ export function WorkspacePanel({
           : "pointer-events-none translate-x-full opacity-0",
       )}
     >
-      <div className="flex items-center justify-between border-b border-zinc-800/80 px-3 py-2">
-        <div className="relative grid grid-cols-2 rounded-lg border border-zinc-800 bg-zinc-900 p-0.5">
+      <div className="flex items-center justify-between border-b border-zinc-800/80 px-2.5 py-2">
+        <div className="relative grid grid-cols-3 rounded-lg border border-zinc-800 bg-zinc-900 p-0.5">
           <div
-            className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-zinc-800 transition-transform duration-200 ease-[var(--ease-out)]"
-            style={{
-              transform: tab === "files" ? "translateX(0%)" : "translateX(100%)",
-            }}
+            className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-md bg-zinc-800 transition-transform duration-200 ease-[var(--ease-out)]"
+            style={{ transform: `translateX(${tabIdx * 100}%)` }}
           />
           <button
             type="button"
             onClick={() => setTab("files")}
             className={cn(
-              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150",
+              "relative z-10 inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors duration-150",
               tab === "files" ? "text-white" : "text-zinc-400 hover:text-zinc-200",
             )}
           >
-            <FileCode2 className="h-3.5 w-3.5" />
+            <FileCode2 className="h-3 w-3" />
             Files
           </button>
           <button
             type="button"
             onClick={() => setTab("diff")}
             className={cn(
-              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150",
+              "relative z-10 inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors duration-150",
               tab === "diff" ? "text-white" : "text-zinc-400 hover:text-zinc-200",
             )}
           >
-            <GitCompareArrows className="h-3.5 w-3.5" />
+            <GitCompareArrows className="h-3 w-3" />
             Diff
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab("preview");
+              setPreviewNonce(Date.now());
+            }}
+            className={cn(
+              "relative z-10 inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors duration-150",
+              tab === "preview"
+                ? "text-white"
+                : "text-zinc-400 hover:text-zinc-200",
+            )}
+          >
+            <MonitorPlay className="h-3 w-3" />
+            Preview
           </button>
         </div>
 
         <Button
           variant="ghost"
           size="sm"
-          onClick={onRefresh}
+          onClick={() => {
+            setPreviewNonce(Date.now());
+            onRefresh();
+          }}
           title="Refresh workspace"
         >
           <RefreshCw className="h-3.5 w-3.5" />
@@ -132,7 +223,7 @@ export function WorkspacePanel({
             )}
           </div>
         </div>
-      ) : (
+      ) : tab === "diff" ? (
         <div className="min-h-0 flex-1 overflow-auto p-3">
           {diffText ? (
             <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-200">
@@ -141,6 +232,80 @@ export function WorkspacePanel({
           ) : (
             <div className="text-xs text-zinc-500">
               No uncommitted changes yet.
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
+          {sessionId && htmlFile && (
+            <div className="flex min-h-[280px] flex-1 flex-col overflow-hidden rounded-xl border border-zinc-800 bg-white">
+              <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-400">
+                <span className="font-mono">{htmlFile}</span>
+                <span>sandboxed iframe</span>
+              </div>
+              <iframe
+                title="Workspace HTML Preview"
+                sandbox="allow-scripts"
+                src={`/api/sessions/${sessionId}/preview/file/${htmlFile}?t=${previewNonce}`}
+                className="min-h-[240px] w-full flex-1 bg-white"
+              />
+            </div>
+          )}
+
+          {sessionId && pyFiles.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-900/60 p-2.5">
+              <div className="text-[11px] font-medium text-zinc-300">
+                Python GUI (Xvfb Sandbox Render)
+              </div>
+              <div className="flex gap-1.5">
+                <select
+                  aria-label="Python GUI script"
+                  value={selectedPy}
+                  onChange={(e) => setSelectedPy(e.target.value)}
+                  className="h-7 min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 font-mono text-[11px] text-zinc-200"
+                >
+                  {pyFiles.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  size="sm"
+                  className="h-7"
+                  disabled={capturing || !selectedPy}
+                  onClick={handleCapture}
+                >
+                  {capturing ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Play className="h-3 w-3" />
+                  )}
+                  Render
+                </Button>
+              </div>
+              {previewErr && (
+                <div className="text-[11px] text-red-400">{previewErr}</div>
+              )}
+            </div>
+          )}
+
+          {sessionId && hasPreviewPng && (
+            <div className="overflow-hidden rounded-xl border border-zinc-800 bg-black">
+              <div className="border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[10px] text-zinc-400">
+                .preview.png
+              </div>
+              <img
+                src={`/api/sessions/${sessionId}/preview/file/.preview.png?t=${previewNonce}`}
+                alt="Sandbox GUI Preview"
+                className="w-full object-contain"
+              />
+            </div>
+          )}
+
+          {!htmlFile && pyFiles.length === 0 && !hasPreviewPng && (
+            <div className="text-xs text-zinc-500">
+              Create an <code className="text-zinc-300">index.html</code> web app or a Python Tkinter GUI script to preview it here.
             </div>
           )}
         </div>

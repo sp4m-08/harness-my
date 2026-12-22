@@ -1,0 +1,5 @@
+ALTER TABLE sessions
+    ADD COLUMN IF NOT EXISTS ponytail_level TEXT NOT NULL DEFAULT 'full';
+
+ALTER TABLE usage
+    ADD COLUMN IF NOT EXISTS saved_tokens INT NOT NULL DEFAULT 0;

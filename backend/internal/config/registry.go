@@ -20,6 +20,7 @@ type ModelSpec struct {
 	SupportsTools     bool     `json:"supports_tools"`
 	SupportsReasoning bool     `json:"supports_reasoning"`
 	ReasoningEfforts  []string `json:"reasoning_efforts,omitempty"`
+	FallbackModels    []string `json:"fallback_models,omitempty"`
 }
 
 // ModeSpec defines server-side mode capabilities and approval rules.

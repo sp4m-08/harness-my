@@ -190,3 +190,67 @@ func TestRunnerRespectsApprovalRejectionAndRetries(t *testing.T) {
 		t.Fatalf("blocked.txt must not exist after rejection")
 	}
 }
+
+func TestRunnerDefaultsEffortTempPonytailAndPrunesOldTools(t *testing.T) {
+	ws := t.TempDir()
+	fake := &model.FakeProvider{
+		Turns: []model.FakeTurn{
+			{
+				Events: []model.StreamEvent{
+					{Type: model.EventTextDelta, TextDelta: "ok"},
+					{Type: model.EventDone, StopReason: "stop"},
+				},
+			},
+		},
+	}
+
+	oldHistory := []model.Message{
+		{Role: model.RoleUser, Content: "step 1"},
+		{Role: model.RoleAssistant, ToolCalls: []model.ToolCall{{ID: "c1", Name: "read_file"}}},
+		{Role: model.RoleTool, ToolCallID: "c1", Content: strings.Repeat("x", 600)},
+		{Role: model.RoleAssistant, Content: "step 1 done"},
+		{Role: model.RoleUser, Content: "step 2"},
+		{Role: model.RoleAssistant, Content: "step 2 done"},
+	}
+
+	res, err := NewRunner().Run(context.Background(), RunConfig{
+		SessionID:     "sess-defaults",
+		WorkspaceRoot: ws,
+		Provider:      fake,
+		APIKey:        "test-key",
+		Model: config.ModelSpec{
+			ID:                "google/gemma-4-31b-it:free",
+			ContextWindow:     262144,
+			SupportsTools:     true,
+			SupportsReasoning: true,
+			ReasoningEfforts:  []string{"low", "medium", "high"},
+			FallbackModels:    []string{"google/gemma-4-31b-it:free", "openrouter/free"},
+		},
+		Mode:          mustMode(t, "plan", false),
+		PonytailLevel: "full",
+		Tools:         tools.NewDefaultRegistry(),
+		Gate:          NopGate{},
+	}, oldHistory, "Check again")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	req := fake.Requests[0]
+	if req.ReasoningEffort != "high" {
+		t.Fatalf("expected plan mode default reasoning effort 'high', got %q", req.ReasoningEffort)
+	}
+	if req.Temperature == nil || *req.Temperature != 0.15 {
+		t.Fatalf("expected low temperature 0.15, got %v", req.Temperature)
+	}
+	if len(req.FallbackModels) != 2 {
+		t.Fatalf("expected fallback models propagated, got %v", req.FallbackModels)
+	}
+	if !strings.Contains(req.Messages[0].Content, "Ponytail (full)") {
+		t.Fatalf("expected Ponytail instructions in system prompt")
+	}
+	if !strings.Contains(req.Messages[3].Content, "compacted to save tokens") {
+		t.Fatalf("expected old tool output to be pruned, got %q", req.Messages[3].Content)
+	}
+	if res.SavedTokens <= 0 {
+		t.Fatalf("expected positive SavedTokens, got %d", res.SavedTokens)
+	}
+}

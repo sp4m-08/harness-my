@@ -33,6 +33,7 @@ type Session struct {
 	ModelID         string    `json:"model_id"`
 	Mode            string    `json:"mode"`
 	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
+	PonytailLevel   string    `json:"ponytail_level"`
 	AutoApprove     bool      `json:"auto_approve"`
 	WorkspacePath   string    `json:"-"`
 	ContainerID     string    `json:"container_id,omitempty"`
@@ -84,6 +85,7 @@ type UsageTotals struct {
 	CompletionTokens int `json:"completion_tokens"`
 	ReasoningTokens  int `json:"reasoning_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+	SavedTokens      int `json:"saved_tokens"`
 }
 
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (User, error) {
@@ -176,18 +178,21 @@ func (s *Store) DeleteAPIKey(ctx context.Context, userID, provider string) error
 }
 
 func (s *Store) CreateSession(ctx context.Context, sess Session) (Session, error) {
+	if sess.PonytailLevel == "" {
+		sess.PonytailLevel = "full"
+	}
 	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO sessions (id, user_id, title, provider, model_id, mode, reasoning_effort, auto_approve, workspace_path, status)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10)
-		RETURNING id, user_id, title, provider, model_id, mode, COALESCE(reasoning_effort, ''), auto_approve, workspace_path, COALESCE(container_id, ''), status, COALESCE(summary, ''), created_at, updated_at
-	`, sess.ID, sess.UserID, sess.Title, sess.Provider, sess.ModelID, sess.Mode, sess.ReasoningEffort, sess.AutoApprove, sess.WorkspacePath, sess.Status).
-		Scan(&sess.ID, &sess.UserID, &sess.Title, &sess.Provider, &sess.ModelID, &sess.Mode, &sess.ReasoningEffort, &sess.AutoApprove, &sess.WorkspacePath, &sess.ContainerID, &sess.Status, &sess.Summary, &sess.CreatedAt, &sess.UpdatedAt)
+		INSERT INTO sessions (id, user_id, title, provider, model_id, mode, reasoning_effort, ponytail_level, auto_approve, workspace_path, status)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10, $11)
+		RETURNING id, user_id, title, provider, model_id, mode, COALESCE(reasoning_effort, ''), ponytail_level, auto_approve, workspace_path, COALESCE(container_id, ''), status, COALESCE(summary, ''), created_at, updated_at
+	`, sess.ID, sess.UserID, sess.Title, sess.Provider, sess.ModelID, sess.Mode, sess.ReasoningEffort, sess.PonytailLevel, sess.AutoApprove, sess.WorkspacePath, sess.Status).
+		Scan(&sess.ID, &sess.UserID, &sess.Title, &sess.Provider, &sess.ModelID, &sess.Mode, &sess.ReasoningEffort, &sess.PonytailLevel, &sess.AutoApprove, &sess.WorkspacePath, &sess.ContainerID, &sess.Status, &sess.Summary, &sess.CreatedAt, &sess.UpdatedAt)
 	return sess, err
 }
 
 func (s *Store) ListSessions(ctx context.Context, userID string) ([]Session, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id, user_id, title, provider, model_id, mode, COALESCE(reasoning_effort, ''), auto_approve, workspace_path, COALESCE(container_id, ''), status, COALESCE(summary, ''), created_at, updated_at
+		SELECT id, user_id, title, provider, model_id, mode, COALESCE(reasoning_effort, ''), ponytail_level, auto_approve, workspace_path, COALESCE(container_id, ''), status, COALESCE(summary, ''), created_at, updated_at
 		FROM sessions
 		WHERE user_id = $1
 		ORDER BY updated_at DESC
@@ -201,7 +206,7 @@ func (s *Store) ListSessions(ctx context.Context, userID string) ([]Session, err
 	out := make([]Session, 0)
 	for rows.Next() {
 		var item Session
-		if err := rows.Scan(&item.ID, &item.UserID, &item.Title, &item.Provider, &item.ModelID, &item.Mode, &item.ReasoningEffort, &item.AutoApprove, &item.WorkspacePath, &item.ContainerID, &item.Status, &item.Summary, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.UserID, &item.Title, &item.Provider, &item.ModelID, &item.Mode, &item.ReasoningEffort, &item.PonytailLevel, &item.AutoApprove, &item.WorkspacePath, &item.ContainerID, &item.Status, &item.Summary, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -212,17 +217,20 @@ func (s *Store) ListSessions(ctx context.Context, userID string) ([]Session, err
 func (s *Store) GetSessionForUser(ctx context.Context, sessionID, userID string) (Session, error) {
 	var item Session
 	err := s.Pool.QueryRow(ctx, `
-		SELECT id, user_id, title, provider, model_id, mode, COALESCE(reasoning_effort, ''), auto_approve, workspace_path, COALESCE(container_id, ''), status, COALESCE(summary, ''), created_at, updated_at
+		SELECT id, user_id, title, provider, model_id, mode, COALESCE(reasoning_effort, ''), ponytail_level, auto_approve, workspace_path, COALESCE(container_id, ''), status, COALESCE(summary, ''), created_at, updated_at
 		FROM sessions
 		WHERE id = $1 AND user_id = $2
-	`, sessionID, userID).Scan(&item.ID, &item.UserID, &item.Title, &item.Provider, &item.ModelID, &item.Mode, &item.ReasoningEffort, &item.AutoApprove, &item.WorkspacePath, &item.ContainerID, &item.Status, &item.Summary, &item.CreatedAt, &item.UpdatedAt)
+	`, sessionID, userID).Scan(&item.ID, &item.UserID, &item.Title, &item.Provider, &item.ModelID, &item.Mode, &item.ReasoningEffort, &item.PonytailLevel, &item.AutoApprove, &item.WorkspacePath, &item.ContainerID, &item.Status, &item.Summary, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
 	return item, err
 }
 
-func (s *Store) UpdateSessionSettings(ctx context.Context, sessionID, userID, title, provider, modelID, mode, effort string, autoApprove bool) (Session, error) {
+func (s *Store) UpdateSessionSettings(ctx context.Context, sessionID, userID, title, provider, modelID, mode, effort, ponytailLevel string, autoApprove bool) (Session, error) {
+	if ponytailLevel == "" {
+		ponytailLevel = "full"
+	}
 	var item Session
 	err := s.Pool.QueryRow(ctx, `
 		UPDATE sessions
@@ -231,12 +239,13 @@ func (s *Store) UpdateSessionSettings(ctx context.Context, sessionID, userID, ti
 		    model_id = $5,
 		    mode = $6,
 		    reasoning_effort = NULLIF($7, ''),
-		    auto_approve = $8,
+		    ponytail_level = $8,
+		    auto_approve = $9,
 		    updated_at = now()
 		WHERE id = $1 AND user_id = $2
-		RETURNING id, user_id, title, provider, model_id, mode, COALESCE(reasoning_effort, ''), auto_approve, workspace_path, COALESCE(container_id, ''), status, COALESCE(summary, ''), created_at, updated_at
-	`, sessionID, userID, title, provider, modelID, mode, effort, autoApprove).
-		Scan(&item.ID, &item.UserID, &item.Title, &item.Provider, &item.ModelID, &item.Mode, &item.ReasoningEffort, &item.AutoApprove, &item.WorkspacePath, &item.ContainerID, &item.Status, &item.Summary, &item.CreatedAt, &item.UpdatedAt)
+		RETURNING id, user_id, title, provider, model_id, mode, COALESCE(reasoning_effort, ''), ponytail_level, auto_approve, workspace_path, COALESCE(container_id, ''), status, COALESCE(summary, ''), created_at, updated_at
+	`, sessionID, userID, title, provider, modelID, mode, effort, ponytailLevel, autoApprove).
+		Scan(&item.ID, &item.UserID, &item.Title, &item.Provider, &item.ModelID, &item.Mode, &item.ReasoningEffort, &item.PonytailLevel, &item.AutoApprove, &item.WorkspacePath, &item.ContainerID, &item.Status, &item.Summary, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
@@ -431,11 +440,11 @@ func (s *Store) ListApprovals(ctx context.Context, sessionID string) ([]Approval
 	return out, rows.Err()
 }
 
-func (s *Store) RecordUsage(ctx context.Context, sessionID, userID, modelID string, step int, u model.Usage) error {
+func (s *Store) RecordUsage(ctx context.Context, sessionID, userID, modelID string, step int, u model.Usage, savedTokens int) error {
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO usage (session_id, user_id, model_id, step_number, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, sessionID, userID, modelID, step, u.PromptTokens, u.CompletionTokens, u.ReasoningTokens, u.TotalTokens)
+		INSERT INTO usage (session_id, user_id, model_id, step_number, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, saved_tokens)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	`, sessionID, userID, modelID, step, u.PromptTokens, u.CompletionTokens, u.ReasoningTokens, u.TotalTokens, savedTokens)
 	return err
 }
 
@@ -445,9 +454,10 @@ func (s *Store) GetSessionUsage(ctx context.Context, sessionID string) (UsageTot
 		SELECT COALESCE(SUM(prompt_tokens), 0),
 		       COALESCE(SUM(completion_tokens), 0),
 		       COALESCE(SUM(reasoning_tokens), 0),
-		       COALESCE(SUM(total_tokens), 0)
+		       COALESCE(SUM(total_tokens), 0),
+		       COALESCE(MAX(saved_tokens), 0)
 		FROM usage
 		WHERE session_id = $1
-	`, sessionID).Scan(&out.PromptTokens, &out.CompletionTokens, &out.ReasoningTokens, &out.TotalTokens)
+	`, sessionID).Scan(&out.PromptTokens, &out.CompletionTokens, &out.ReasoningTokens, &out.TotalTokens, &out.SavedTokens)
 	return out, err
 }

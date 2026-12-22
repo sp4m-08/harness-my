@@ -188,6 +188,7 @@ func (r *SessionRuntime) executeRun(ctx context.Context, sess store.Session, pro
 		Model:           modelSpec,
 		Mode:            modes.NewPolicy(modeSpec, sess.AutoApprove),
 		ReasoningEffort: sess.ReasoningEffort,
+		PonytailLevel:   sess.PonytailLevel,
 		Tools:           r.tools,
 		Sandbox:         r.sandbox,
 		Sink:            sink,
@@ -250,12 +251,13 @@ func (s *runtimeSink) Emit(_ context.Context, ev agent.AgentEvent) {
 		ct, _ := ev.Data["completion_tokens"].(int)
 		rt, _ := ev.Data["reasoning_tokens"].(int)
 		tt, _ := ev.Data["total_tokens"].(int)
+		saved, _ := ev.Data["saved_tokens"].(int)
 		_ = s.rt.store.RecordUsage(persistCtx, s.sessionID, s.userID, s.modelID, step, model.Usage{
 			PromptTokens:     pt,
 			CompletionTokens: ct,
 			ReasoningTokens:  rt,
 			TotalTokens:      tt,
-		})
+		}, saved)
 	case "done":
 		// Hold "done" until executeRun finishes persisting messages and final session status.
 		return

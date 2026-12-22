@@ -99,4 +99,9 @@ export const api = {
       `/api/sessions/${id}/files/content?path=${encodeURIComponent(path)}`,
     ),
   getDiff: (id: string) => req<{ diff: string }>(`/api/sessions/${id}/diff`),
+  capturePreview: (id: string, path: string) =>
+    req<{ image_url: string }>(`/api/sessions/${id}/preview/capture`, {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
 };

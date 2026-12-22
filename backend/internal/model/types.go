@@ -32,11 +32,12 @@ type ToolSpec struct {
 
 // Message is the internal provider-agnostic conversation message.
 type Message struct {
-	Role       Role       `json:"role"`
-	Content    string     `json:"content"`
-	Reasoning  string     `json:"reasoning,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Role             Role            `json:"role"`
+	Content          string          `json:"content"`
+	Reasoning        string          `json:"reasoning,omitempty"`
+	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
+	ToolCalls        []ToolCall      `json:"tool_calls,omitempty"`
+	ToolCallID       string          `json:"tool_call_id,omitempty"`
 }
 
 // Usage tracks token consumption for a single model response.
@@ -50,9 +51,11 @@ type Usage struct {
 // ChatRequest is the provider-agnostic input to StreamChat.
 type ChatRequest struct {
 	Model           string     `json:"model"`
+	FallbackModels  []string   `json:"fallback_models,omitempty"`
 	Messages        []Message  `json:"messages"`
 	Tools           []ToolSpec `json:"tools,omitempty"`
 	ReasoningEffort string     `json:"reasoning_effort,omitempty"`
+	Temperature     *float64   `json:"temperature,omitempty"`
 	MaxTokens       int        `json:"max_tokens,omitempty"`
 }
 
@@ -70,14 +73,15 @@ const (
 
 // StreamEvent is a single streamed item from a Provider.
 type StreamEvent struct {
-	Type           StreamEventType
-	TextDelta      string
-	ReasoningDelta string
-	ToolCall       *ToolCall
-	Usage          *Usage
-	StopReason     string
-	Err            error
-	Retryable      bool
+	Type             StreamEventType
+	TextDelta        string
+	ReasoningDelta   string
+	ReasoningDetails json.RawMessage
+	ToolCall         *ToolCall
+	Usage            *Usage
+	StopReason       string
+	Err              error
+	Retryable        bool
 }
 
 // ProviderError represents a structured HTTP/API error returned by a model provider.

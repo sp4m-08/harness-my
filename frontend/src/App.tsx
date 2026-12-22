@@ -301,6 +301,7 @@ export default function App() {
         completion_tokens: prev.completion_tokens + (d.completion_tokens || 0),
         reasoning_tokens: prev.reasoning_tokens + (d.reasoning_tokens || 0),
         total_tokens: prev.total_tokens + (d.total_tokens || 0),
+        saved_tokens: d.saved_tokens ?? prev.saved_tokens,
         context_pct: d.context_pct,
       }));
     });
@@ -450,8 +451,9 @@ export default function App() {
     const res = await api.createSession({
       title: `Session ${sessions.length + 1}`,
       provider: defaultModel?.provider ?? "openrouter",
-      model_id: defaultModel?.id ?? "openrouter/free",
+      model_id: defaultModel?.id ?? "google/gemma-4-31b-it:free",
       mode: "action",
+      ponytail_level: "full",
       auto_approve: false,
     });
     await refreshMeta();
@@ -762,6 +764,25 @@ export default function App() {
                 />
               )}
 
+              <DropdownSelect
+                ariaLabel="Ponytail token saver"
+                prefix="Ponytail:"
+                value={activeSession.ponytail_level || "full"}
+                onChange={(val) =>
+                  updateSettings({
+                    ponytail_level: val as Session["ponytail_level"],
+                  })
+                }
+                options={[
+                  { value: "full", label: "Full", hint: "Minimal code + check" },
+                  { value: "lite", label: "Lite", hint: "Small change + note" },
+                  { value: "ultra", label: "Ultra", hint: "Strictest brevity" },
+                  { value: "off", label: "Off", hint: "Standard verbosity" },
+                ]}
+                className="w-32"
+                menuClassName="w-52"
+              />
+
               {activeSession.mode === "action" && (
                 <label className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300 transition-colors hover:border-zinc-700">
                   <input
@@ -829,6 +850,9 @@ export default function App() {
               )}
               <Badge variant="outline" className="hidden h-7 sm:inline-flex">
                 {formatTokens(usage.total_tokens)} tok
+                {usage.saved_tokens
+                  ? ` · ${formatTokens(usage.saved_tokens)} saved`
+                  : ""}
                 {usage.context_pct ? ` · ${usage.context_pct}%` : ""}
               </Badge>
               <Button
@@ -1302,6 +1326,7 @@ export default function App() {
 
         <WorkspacePanel
           open={Boolean(activeSession && showWorkspacePanel)}
+          sessionId={activeSession?.id ?? null}
           files={files}
           selectedPath={selectedPath}
           fileContent={fileContent}

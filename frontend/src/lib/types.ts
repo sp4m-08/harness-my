@@ -42,6 +42,7 @@ export interface Session {
   model_id: string;
   mode: "ask" | "plan" | "action";
   reasoning_effort?: string;
+  ponytail_level: "full" | "lite" | "ultra" | "off";
   auto_approve: boolean;
   status: string;
   summary?: string;
@@ -97,6 +98,7 @@ export interface UsageTotals {
   completion_tokens: number;
   reasoning_tokens: number;
   total_tokens: number;
+  saved_tokens?: number;
   context_pct?: number;
 }
 

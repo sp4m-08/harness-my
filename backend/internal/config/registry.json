@@ -1,14 +1,20 @@
 {
   "models": [
     {
-      "id": "openrouter/free",
+      "id": "google/gemma-4-31b-it:free",
       "provider": "openrouter",
-      "display_name": "Auto Free Router (OpenRouter)",
+      "display_name": "Gemma 4 31B + Free Fallback (OpenRouter)",
       "tier": "free",
-      "context_window": 256000,
+      "context_window": 262144,
       "supports_tools": true,
       "supports_reasoning": true,
-      "reasoning_efforts": ["low", "medium", "high"]
+      "reasoning_efforts": ["low", "medium", "high"],
+      "fallback_models": [
+        "google/gemma-4-31b-it:free",
+        "z-ai/glm-5.3:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "openrouter/free"
+      ]
     },
     {
       "id": "nvidia/nemotron-3.5-lightning:free",
@@ -18,7 +24,27 @@
       "context_window": 1000000,
       "supports_tools": true,
       "supports_reasoning": true,
-      "reasoning_efforts": ["low", "medium", "high"]
+      "reasoning_efforts": ["low", "medium", "high"],
+      "fallback_models": [
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "openrouter/free"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5.3:free",
+      "provider": "openrouter",
+      "display_name": "GLM 5.3 (Free)",
+      "tier": "free",
+      "context_window": 1048576,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"],
+      "fallback_models": [
+        "z-ai/glm-5.3:free",
+        "google/gemma-4-31b-it:free",
+        "openrouter/free"
+      ]
     },
     {
       "id": "nvidia/nemotron-3.5-super-vl:free",
@@ -31,31 +57,11 @@
       "reasoning_efforts": ["low", "medium", "high"]
     },
     {
-      "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "id": "openrouter/free",
       "provider": "openrouter",
-      "display_name": "Nemotron 3 Nano 30B (Free)",
+      "display_name": "Auto Free Router (OpenRouter)",
       "tier": "free",
       "context_window": 256000,
-      "supports_tools": true,
-      "supports_reasoning": true,
-      "reasoning_efforts": ["low", "medium", "high"]
-    },
-    {
-      "id": "google/gemma-4-31b-it:free",
-      "provider": "openrouter",
-      "display_name": "Gemma 4 31B (Free)",
-      "tier": "free",
-      "context_window": 262144,
-      "supports_tools": true,
-      "supports_reasoning": true,
-      "reasoning_efforts": ["low", "medium", "high"]
-    },
-    {
-      "id": "z-ai/glm-5.3:free",
-      "provider": "openrouter",
-      "display_name": "GLM 5.3 (Free)",
-      "tier": "free",
-      "context_window": 1048576,
       "supports_tools": true,
       "supports_reasoning": true,
       "reasoning_efforts": ["low", "medium", "high"]

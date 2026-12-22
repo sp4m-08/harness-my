@@ -56,14 +56,16 @@ func (p *OpenAICompatProvider) Name() string {
 }
 
 type apiChatRequest struct {
-	Model           string           `json:"model"`
-	Messages        []apiMessage     `json:"messages"`
-	Tools           []apiTool        `json:"tools,omitempty"`
-	Stream          bool             `json:"stream"`
-	StreamOptions   *streamOptions   `json:"stream_options,omitempty"`
-	MaxTokens       int              `json:"max_tokens,omitempty"`
-	Reasoning       *openRouterReas  `json:"reasoning,omitempty"`
-	ReasoningEffort string           `json:"reasoning_effort,omitempty"`
+	Model           string          `json:"model"`
+	Models          []string        `json:"models,omitempty"`
+	Messages        []apiMessage    `json:"messages"`
+	Tools           []apiTool       `json:"tools,omitempty"`
+	Stream          bool            `json:"stream"`
+	StreamOptions   *streamOptions  `json:"stream_options,omitempty"`
+	Temperature     *float64        `json:"temperature,omitempty"`
+	MaxTokens       int             `json:"max_tokens,omitempty"`
+	Reasoning       *openRouterReas `json:"reasoning,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 }
 
 type streamOptions struct {
@@ -75,10 +77,12 @@ type openRouterReas struct {
 }
 
 type apiMessage struct {
-	Role       string        `json:"role"`
-	Content    string        `json:"content"`
-	ToolCalls  []apiToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string        `json:"tool_call_id,omitempty"`
+	Role             string          `json:"role"`
+	Content          string          `json:"content"`
+	Reasoning        string          `json:"reasoning,omitempty"`
+	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
+	ToolCalls        []apiToolCall   `json:"tool_calls,omitempty"`
+	ToolCallID       string          `json:"tool_call_id,omitempty"`
 }
 
 type apiTool struct {
@@ -104,9 +108,10 @@ type apiToolCall struct {
 type streamChunk struct {
 	Choices []struct {
 		Delta struct {
-			Content          string `json:"content"`
-			Reasoning        string `json:"reasoning"`
-			ReasoningContent string `json:"reasoning_content"`
+			Content          string          `json:"content"`
+			Reasoning        string          `json:"reasoning"`
+			ReasoningContent string          `json:"reasoning_content"`
+			ReasoningDetails json.RawMessage `json:"reasoning_details"`
 			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
@@ -184,6 +189,10 @@ func (p *OpenAICompatProvider) buildRequest(req ChatRequest) apiChatRequest {
 			Content:    m.Content,
 			ToolCallID: m.ToolCallID,
 		}
+		if p.isOpenRouter && m.Role == RoleAssistant && len(m.ToolCalls) > 0 {
+			am.Reasoning = m.Reasoning
+			am.ReasoningDetails = m.ReasoningDetails
+		}
 		for _, tc := range m.ToolCalls {
 			var tcPayload apiToolCall
 			tcPayload.ID = tc.ID
@@ -213,7 +222,11 @@ func (p *OpenAICompatProvider) buildRequest(req ChatRequest) apiChatRequest {
 		Tools:         tools,
 		Stream:        true,
 		StreamOptions: &streamOptions{IncludeUsage: true},
+		Temperature:   req.Temperature,
 		MaxTokens:     req.MaxTokens,
+	}
+	if p.isOpenRouter && len(req.FallbackModels) > 1 {
+		out.Models = req.FallbackModels
 	}
 
 	if eff := strings.TrimSpace(req.ReasoningEffort); eff != "" {
@@ -321,9 +334,11 @@ func (p *OpenAICompatProvider) readStream(ctx context.Context, body io.ReadClose
 							finishReason = choice.FinishReason
 						}
 						if choice.Delta.Reasoning != "" {
-							ch <- StreamEvent{Type: EventReasoningDelta, ReasoningDelta: choice.Delta.Reasoning}
+							ch <- StreamEvent{Type: EventReasoningDelta, ReasoningDelta: choice.Delta.Reasoning, ReasoningDetails: choice.Delta.ReasoningDetails}
 						} else if choice.Delta.ReasoningContent != "" {
-							ch <- StreamEvent{Type: EventReasoningDelta, ReasoningDelta: choice.Delta.ReasoningContent}
+							ch <- StreamEvent{Type: EventReasoningDelta, ReasoningDelta: choice.Delta.ReasoningContent, ReasoningDetails: choice.Delta.ReasoningDetails}
+						} else if len(choice.Delta.ReasoningDetails) > 0 {
+							ch <- StreamEvent{Type: EventReasoningDelta, ReasoningDetails: choice.Delta.ReasoningDetails}
 						}
 						if choice.Delta.Content != "" {
 							ch <- StreamEvent{Type: EventTextDelta, TextDelta: choice.Delta.Content}

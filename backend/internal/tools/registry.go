@@ -31,6 +31,7 @@ type Result struct {
 	Output       string
 	IsTruncated  bool
 	ChangedPaths []string
+	SavedTokens  int
 }
 
 // Tool defines a callable capability exposed to the model.
