@@ -2,6 +2,7 @@ import { useState } from "react";
 import { KeyRound, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DropdownSelect } from "@/components/ui/dropdown-select";
 import { api } from "@/lib/api";
 import type { APIKeyMeta } from "@/lib/types";
 
@@ -17,8 +18,6 @@ export function ApiKeyModal({ open, keys, onClose, onUpdated }: ApiKeyModalProps
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (!open) return null;
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,8 +40,15 @@ export function ApiKeyModal({ open, keys, onClose, onUpdated }: ApiKeyModalProps
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-5 shadow-2xl">
+    <div
+      data-open={open}
+      aria-hidden={!open}
+      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal-surface w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-5 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-zinc-300" />
@@ -83,14 +89,16 @@ export function ApiKeyModal({ open, keys, onClose, onUpdated }: ApiKeyModalProps
         <form onSubmit={save} className="space-y-3">
           <div>
             <label className="mb-1 block text-xs text-zinc-400">Provider</label>
-            <select
+            <DropdownSelect
+              ariaLabel="Provider"
               value={provider}
-              onChange={(e) => setProvider(e.target.value)}
-              className="h-8 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-xs text-zinc-100"
-            >
-              <option value="openrouter">OpenRouter</option>
-              <option value="openai">OpenAI-Compatible</option>
-            </select>
+              onChange={setProvider}
+              options={[
+                { value: "openrouter", label: "OpenRouter" },
+                { value: "openai", label: "OpenAI-Compatible" },
+              ]}
+              menuClassName="w-full"
+            />
           </div>
           <div>
             <label className="mb-1 block text-xs text-zinc-400">API Key</label>

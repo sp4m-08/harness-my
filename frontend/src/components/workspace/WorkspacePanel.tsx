@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { FileCode2, Folder, GitCompareArrows, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { WorkspaceFileNode } from "@/lib/types";
 
 interface WorkspacePanelProps {
+  open: boolean;
   files: WorkspaceFileNode[];
   selectedPath: string | null;
   fileContent: string;
@@ -13,6 +15,7 @@ interface WorkspacePanelProps {
 }
 
 export function WorkspacePanel({
+  open,
   files,
   selectedPath,
   fileContent,
@@ -21,43 +24,69 @@ export function WorkspacePanel({
   onRefresh,
 }: WorkspacePanelProps) {
   const [tab, setTab] = useState<"files" | "diff">("files");
-
   const visibleFiles = files.filter(
-    (f) =>
-      !f.path.includes("__pycache__") && !f.path.endsWith(".pyc"),
+    (f) => !f.path.includes("__pycache__") && !f.path.endsWith(".pyc"),
   );
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-zinc-800 bg-zinc-950/95 lg:w-72 xl:w-80">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
-        <div className="flex gap-1">
-          <Button
-            variant={tab === "files" ? "secondary" : "ghost"}
-            size="sm"
+    <aside
+      aria-hidden={!open}
+      className={cn(
+        "drawer-panel absolute inset-y-0 right-0 z-30 flex w-72 flex-col border-l border-zinc-800/90 bg-zinc-950/92 shadow-2xl backdrop-blur-xl xl:w-80",
+        open
+          ? "translate-x-0 opacity-100"
+          : "pointer-events-none translate-x-full opacity-0",
+      )}
+    >
+      <div className="flex items-center justify-between border-b border-zinc-800/80 px-3 py-2">
+        <div className="relative grid grid-cols-2 rounded-lg border border-zinc-800 bg-zinc-900 p-0.5">
+          <div
+            className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-zinc-800 transition-transform duration-200 ease-[var(--ease-out)]"
+            style={{
+              transform: tab === "files" ? "translateX(0%)" : "translateX(100%)",
+            }}
+          />
+          <button
+            type="button"
             onClick={() => setTab("files")}
+            className={cn(
+              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150",
+              tab === "files" ? "text-white" : "text-zinc-400 hover:text-zinc-200",
+            )}
           >
             <FileCode2 className="h-3.5 w-3.5" />
             Files
-          </Button>
-          <Button
-            variant={tab === "diff" ? "secondary" : "ghost"}
-            size="sm"
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("diff")}
+            className={cn(
+              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150",
+              tab === "diff" ? "text-white" : "text-zinc-400 hover:text-zinc-200",
+            )}
           >
             <GitCompareArrows className="h-3.5 w-3.5" />
             Diff
-          </Button>
+          </button>
         </div>
-        <Button variant="ghost" size="sm" onClick={onRefresh} title="Refresh workspace">
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onRefresh}
+          title="Refresh workspace"
+        >
           <RefreshCw className="h-3.5 w-3.5" />
         </Button>
       </div>
 
       {tab === "files" ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="max-h-56 overflow-y-auto border-b border-zinc-800 p-2">
+          <div className="max-h-56 overflow-y-auto border-b border-zinc-800/80 p-2">
             {visibleFiles.length === 0 ? (
-              <div className="px-2 py-3 text-xs text-zinc-500">Empty workspace</div>
+              <div className="px-2 py-3 text-xs text-zinc-500">
+                Empty workspace
+              </div>
             ) : (
               <ul className="space-y-0.5">
                 {visibleFiles.map((f) => (
@@ -66,11 +95,13 @@ export function WorkspacePanel({
                       type="button"
                       disabled={f.is_dir}
                       onClick={() => onSelectFile(f.path)}
-                      className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left font-mono text-[11px] ${
+                      className={cn(
+                        "interactive-item flex w-full items-center gap-2 rounded-md px-2 py-1 text-left font-mono text-[11px]",
                         selectedPath === f.path
                           ? "bg-zinc-800 text-white"
-                          : "text-zinc-300 hover:bg-zinc-900"
-                      } disabled:cursor-default disabled:text-zinc-500`}
+                          : "text-zinc-300 hover:bg-zinc-900",
+                        f.is_dir && "cursor-default text-zinc-500",
+                      )}
                     >
                       {f.is_dir ? (
                         <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
@@ -108,7 +139,9 @@ export function WorkspacePanel({
               {diffText}
             </pre>
           ) : (
-            <div className="text-xs text-zinc-500">No uncommitted changes yet.</div>
+            <div className="text-xs text-zinc-500">
+              No uncommitted changes yet.
+            </div>
           )}
         </div>
       )}

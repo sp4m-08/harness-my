@@ -10,6 +10,8 @@ import {
   LogOut,
   Mic,
   MicOff,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -24,6 +26,10 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownSelect,
+  type DropdownGroup,
+} from "@/components/ui/dropdown-select";
 import { Input } from "@/components/ui/input";
 import {
   ParticleAgent,
@@ -35,6 +41,7 @@ import { WorkspacePanel } from "@/components/workspace/WorkspacePanel";
 import { ApiKeyModal } from "@/components/session/ApiKeyModal";
 import { useVoiceMode } from "@/hooks/useVoiceMode";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type {
   APIKeyMeta,
   ApprovalItem,
@@ -70,6 +77,7 @@ export default function App() {
   const [keys, setKeys] = useState<APIKeyMeta[]>([]);
   const [keysModalOpen, setKeysModalOpen] = useState(false);
   const [tierFilter, setTierFilter] = useState<"all" | "free" | "paid">("all");
+  const [showSessionsPanel, setShowSessionsPanel] = useState(true);
   const [showWorkspacePanel, setShowWorkspacePanel] = useState(true);
   const [showChatOverlay, setShowChatOverlay] = useState(true);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
@@ -606,315 +614,361 @@ export default function App() {
 
   const pendingApprovals = approvals.filter((a) => a.decision === "pending");
 
+  const modelGroups: DropdownGroup[] = [];
+  if (tierFilter === "all" || tierFilter === "free") {
+    modelGroups.push({
+      label: "Free Models",
+      options:
+        freeModels.length > 0
+          ? freeModels.map((m) => ({
+              value: `${m.provider}::${m.id}`,
+              label: m.display_name,
+              hint: `${Math.round(m.context_window / 1000)}k ctx${m.supports_reasoning ? " · reasoning" : ""}`,
+            }))
+          : [{ value: "__none__", label: "No free models loaded", disabled: true }],
+    });
+  }
+  if (tierFilter === "all" || tierFilter === "paid") {
+    if (paidModels.length > 0) {
+      modelGroups.push({
+        label: "Paid Models",
+        options: paidModels.map((m) => ({
+          value: `${m.provider}::${m.id}`,
+          label: m.display_name,
+          hint: `${Math.round(m.context_window / 1000)}k ctx${m.supports_reasoning ? " · reasoning" : ""}`,
+        })),
+      });
+    }
+  }
+
+  const tierIndex = tierFilter === "all" ? 0 : tierFilter === "free" ? 1 : 2;
+  const stageSlotPadding = [
+    showSessionsPanel ? "md:pl-60" : "",
+    activeSession && showChatOverlay && showWorkspacePanel
+      ? "xl:pr-[740px] md:pr-[420px]"
+      : activeSession && showChatOverlay
+        ? "md:pr-[430px] xl:pr-[470px]"
+        : activeSession && showWorkspacePanel
+          ? "lg:pr-72 xl:pr-80"
+          : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-black text-zinc-100">
-      {/* Left Sidebar: Sessions */}
-      <aside className="flex w-60 shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-950/95">
-        <div className="flex items-center justify-between border-b border-zinc-800/80 p-3">
-          <div className="flex items-center gap-2 text-xs font-semibold">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-black text-zinc-100">
+      {/* Unified Top Toolbar */}
+      <header className="relative z-40 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/90 px-3 py-2 backdrop-blur-xl">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => setShowSessionsPanel((v) => !v)}
+            title={showSessionsPanel ? "Hide sessions" : "Show sessions"}
+          >
+            {showSessionsPanel ? (
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            ) : (
+              <PanelLeftOpen className="h-3.5 w-3.5" />
+            )}
+          </Button>
+          <div className="flex items-center gap-1.5 pr-1 text-xs font-semibold">
             <Bot className="h-4 w-4 text-zinc-200" />
-            <span>Agent Harness</span>
+            <span className="hidden sm:inline">Agent Harness</span>
           </div>
-          <Button size="sm" onClick={handleNewSession}>
+          <Button size="sm" className="h-7" onClick={handleNewSession}>
             <Plus className="h-3.5 w-3.5" />
             New
           </Button>
-        </div>
 
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-          {sessions.length === 0 ? (
-            <div className="px-2 py-4 text-xs text-zinc-500">
-              Create a session to start coding.
-            </div>
-          ) : (
-            sessions.map((s) => (
+          {activeSession && (
+            <>
+              <div className="mx-0.5 hidden h-4 w-px bg-zinc-800 sm:block" />
+
+              {/* Animated sliding pill for All / Free / Paid */}
               <div
-                key={s.id}
-                className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-colors ${
-                  activeId === s.id
-                    ? "bg-zinc-800/90 text-white"
-                    : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                }`}
+                role="group"
+                aria-label="Model tier"
+                className="relative grid h-7 grid-cols-3 rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]"
               >
-                <button
-                  type="button"
-                  onClick={() => setActiveId(s.id)}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <div className="truncate font-medium">{s.title}</div>
-                  <div className="truncate text-[10px] text-zinc-500">
-                    {s.mode} · {s.model_id}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteSession(s.id)}
-                  className="ml-2 hidden text-zinc-500 hover:text-red-400 group-hover:block"
-                  title="Delete session"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <div
+                  className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-md bg-zinc-100 transition-transform duration-200 ease-[var(--ease-out)]"
+                  style={{ transform: `translateX(${tierIndex * 100}%)` }}
+                />
+                {(["all", "free", "paid"] as const).map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => handleTierSwitch(tier)}
+                    className={cn(
+                      "relative z-10 rounded-md px-2 capitalize transition-colors duration-150",
+                      tierFilter === tier
+                        ? "font-medium text-zinc-950"
+                        : "text-zinc-400 hover:text-zinc-100",
+                    )}
+                  >
+                    {tier}
+                  </button>
+                ))}
               </div>
-            ))
+
+              <DropdownSelect
+                ariaLabel="Model"
+                value={`${activeSession.provider}::${activeSession.model_id}`}
+                onChange={(val) => {
+                  const [provider, model_id] = val.split("::");
+                  updateSettings({ provider, model_id, reasoning_effort: "" });
+                }}
+                groups={modelGroups}
+                className="w-52"
+                menuClassName="w-72"
+              />
+
+              <DropdownSelect
+                ariaLabel="Mode"
+                prefix="Mode:"
+                value={activeSession.mode}
+                onChange={(val) =>
+                  updateSettings({ mode: val as Session["mode"] })
+                }
+                options={(registry?.modes ?? []).map((m) => ({
+                  value: m.name,
+                  label: m.name.charAt(0).toUpperCase() + m.name.slice(1),
+                  hint: m.description,
+                }))}
+                className="w-32"
+                menuClassName="w-64"
+              />
+
+              {activeModelSpec?.supports_reasoning && (
+                <DropdownSelect
+                  ariaLabel="Reasoning effort"
+                  prefix="Effort:"
+                  value={activeSession.reasoning_effort || "medium"}
+                  onChange={(val) => updateSettings({ reasoning_effort: val })}
+                  options={(
+                    activeModelSpec.reasoning_efforts ?? [
+                      "low",
+                      "medium",
+                      "high",
+                    ]
+                  ).map((eff) => ({
+                    value: eff,
+                    label: eff,
+                  }))}
+                  className="w-32"
+                  menuClassName="w-36"
+                />
+              )}
+
+              {activeSession.mode === "action" && (
+                <label className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300 transition-colors hover:border-zinc-700">
+                  <input
+                    type="checkbox"
+                    checked={activeSession.auto_approve}
+                    onChange={(e) =>
+                      updateSettings({ auto_approve: e.target.checked })
+                    }
+                    className="accent-zinc-200"
+                  />
+                  <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
+                  Auto
+                </label>
+              )}
+            </>
           )}
         </div>
 
-        <div className="space-y-2 border-t border-zinc-800/80 p-3 text-xs">
-          <div className="truncate text-[11px] text-zinc-500">{user.email}</div>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="flex-1"
-              onClick={() => setKeysModalOpen(true)}
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              API Keys ({keys.length})
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => api.logout().then(() => setUser(null))}
-              title="Sign out"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </Button>
-          </div>
+        <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+          {activeSession && (
+            <>
+              <Button
+                type="button"
+                variant={voice.active ? "default" : "outline"}
+                size="sm"
+                className="h-7"
+                onClick={voice.toggle}
+                title={
+                  voice.active
+                    ? "Disable Voice Mode"
+                    : "Enable Voice Mode (listening animation + mic input)"
+                }
+              >
+                {voice.active ? (
+                  <>
+                    <Mic className="h-3.5 w-3.5 animate-pulse" />
+                    Voice: On
+                  </>
+                ) : (
+                  <>
+                    <MicOff className="h-3.5 w-3.5" />
+                    Voice
+                  </>
+                )}
+              </Button>
+              {voice.active && (
+                <Button
+                  type="button"
+                  variant={voice.speakReplies ? "secondary" : "ghost"}
+                  size="icon"
+                  className="h-7 w-7"
+                  onClick={() => voice.setSpeakReplies((v) => !v)}
+                  title={
+                    voice.speakReplies
+                      ? "Disable spoken replies"
+                      : "Read assistant replies aloud"
+                  }
+                >
+                  {voice.speakReplies ? (
+                    <Volume2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              )}
+              <Badge variant="outline" className="hidden h-7 sm:inline-flex">
+                {formatTokens(usage.total_tokens)} tok
+                {usage.context_pct ? ` · ${usage.context_pct}%` : ""}
+              </Badge>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                onClick={() => setShowChatOverlay((v) => !v)}
+                title={showChatOverlay ? "Hide chat rail" : "Show chat rail"}
+              >
+                {showChatOverlay ? (
+                  <EyeOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                onClick={() => setShowWorkspacePanel((v) => !v)}
+                title={
+                  showWorkspacePanel
+                    ? "Hide files & diff drawer"
+                    : "Show files & diff drawer"
+                }
+              >
+                {showWorkspacePanel ? (
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                )}
+              </Button>
+              {isRunning && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="h-7"
+                  onClick={() => api.stopRun(activeSession.id)}
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  Stop
+                </Button>
+              )}
+            </>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7"
+            onClick={() => setKeysModalOpen(true)}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Keys ({keys.length})</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => api.logout().then(() => setUser(null))}
+            title="Sign out"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+          </Button>
         </div>
-      </aside>
+      </header>
 
-      {/* Main Screen: Full-screen ParticleAgent stage + edge-pinned floating chat rail */}
-      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-black">
+      {/* Main Stage + Smooth Drawers */}
+      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black">
         <ParticleAgent
           state={activeSession ? derivedParticleState : "idle"}
           className="absolute inset-0"
-          slotContainerClassName={
-            activeSession && showChatOverlay
-              ? "md:pr-[420px] xl:pr-[460px]"
-              : ""
-          }
+          slotContainerClassName={stageSlotPadding}
         />
+
+        {/* Animated Left Sessions Sidebar Drawer */}
+        <aside
+          aria-hidden={!showSessionsPanel}
+          className={cn(
+            "drawer-panel absolute inset-y-0 left-0 z-30 flex w-60 flex-col border-r border-zinc-800/90 bg-zinc-950/92 shadow-2xl backdrop-blur-xl",
+            showSessionsPanel
+              ? "translate-x-0 opacity-100"
+              : "pointer-events-none -translate-x-full opacity-0",
+          )}
+        >
+          <div className="border-b border-zinc-800/80 px-3 py-2 text-[11px] font-medium text-zinc-400">
+            Sessions
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+            {sessions.length === 0 ? (
+              <div className="px-2 py-4 text-xs text-zinc-500">
+                Create a session to start coding.
+              </div>
+            ) : (
+              sessions.map((s) => (
+                <div
+                  key={s.id}
+                  className={cn(
+                    "interactive-item group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs",
+                    activeId === s.id
+                      ? "bg-zinc-800/90 text-white"
+                      : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setActiveId(s.id)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="truncate font-medium">{s.title}</div>
+                    <div className="truncate text-[10px] text-zinc-500">
+                      {s.mode} · {s.model_id}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSession(s.id)}
+                    className="ml-2 hidden text-zinc-500 transition-colors hover:text-red-400 group-hover:block"
+                    title="Delete session"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="border-t border-zinc-800/80 px-3 py-2.5 text-[11px] text-zinc-500">
+            <div className="truncate">{user.email}</div>
+          </div>
+        </aside>
 
         {activeSession ? (
           <>
-            <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/70 bg-zinc-950/75 px-3 py-2 backdrop-blur-md">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div
-                  role="group"
-                  aria-label="Model tier"
-                  className="flex h-7 items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]"
-                >
-                  {(["all", "free", "paid"] as const).map((tier) => (
-                    <button
-                      key={tier}
-                      type="button"
-                      onClick={() => handleTierSwitch(tier)}
-                      className={`rounded-md px-2 py-0.5 capitalize transition-colors ${
-                        tierFilter === tier
-                          ? "bg-zinc-100 font-medium text-zinc-950"
-                          : "text-zinc-400 hover:text-zinc-100"
-                      }`}
-                    >
-                      {tier}
-                    </button>
-                  ))}
-                </div>
-
-                <select
-                  aria-label="Model"
-                  value={`${activeSession.provider}::${activeSession.model_id}`}
-                  onChange={(e) => {
-                    const [provider, model_id] = e.target.value.split("::");
-                    updateSettings({ provider, model_id, reasoning_effort: "" });
-                  }}
-                  className="h-7 max-w-[230px] rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-xs text-zinc-100"
-                >
-                  {(tierFilter === "all" || tierFilter === "free") &&
-                    (freeModels.length > 0 ? (
-                      <optgroup label="Free Models">
-                        {freeModels.map((m) => (
-                          <option
-                            key={`${m.provider}::${m.id}`}
-                            value={`${m.provider}::${m.id}`}
-                          >
-                            {m.display_name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ) : (
-                      <option value="" disabled>
-                        No free models loaded
-                      </option>
-                    ))}
-                  {(tierFilter === "all" || tierFilter === "paid") &&
-                    paidModels.length > 0 && (
-                      <optgroup label="Paid Models">
-                        {paidModels.map((m) => (
-                          <option
-                            key={`${m.provider}::${m.id}`}
-                            value={`${m.provider}::${m.id}`}
-                          >
-                            {m.display_name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                </select>
-
-                <select
-                  aria-label="Mode"
-                  value={activeSession.mode}
-                  onChange={(e) =>
-                    updateSettings({
-                      mode: e.target.value as Session["mode"],
-                    })
-                  }
-                  className="h-7 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-xs capitalize text-zinc-100"
-                >
-                  {registry?.modes.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      Mode: {m.name}
-                    </option>
-                  ))}
-                </select>
-
-                {activeModelSpec?.supports_reasoning && (
-                  <select
-                    aria-label="Reasoning effort"
-                    value={activeSession.reasoning_effort || "medium"}
-                    onChange={(e) =>
-                      updateSettings({ reasoning_effort: e.target.value })
-                    }
-                    className="h-7 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-xs text-zinc-100"
-                  >
-                    {(
-                      activeModelSpec.reasoning_efforts ?? [
-                        "low",
-                        "medium",
-                        "high",
-                      ]
-                    ).map((eff) => (
-                      <option key={eff} value={eff}>
-                        Effort: {eff}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                {activeSession.mode === "action" && (
-                  <label className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300">
-                    <input
-                      type="checkbox"
-                      checked={activeSession.auto_approve}
-                      onChange={(e) =>
-                        updateSettings({ auto_approve: e.target.checked })
-                      }
-                      className="accent-zinc-200"
-                    />
-                    <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
-                    Auto-approve
-                  </label>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                <Button
-                  type="button"
-                  variant={voice.active ? "default" : "outline"}
-                  size="sm"
-                  className="h-7"
-                  onClick={voice.toggle}
-                  title={
-                    voice.active
-                      ? "Disable Voice Mode"
-                      : "Enable Voice Mode (listening animation + mic input)"
-                  }
-                >
-                  {voice.active ? (
-                    <>
-                      <Mic className="h-3.5 w-3.5 animate-pulse" />
-                      Voice: On
-                    </>
-                  ) : (
-                    <>
-                      <MicOff className="h-3.5 w-3.5" />
-                      Voice
-                    </>
-                  )}
-                </Button>
-                {voice.active && (
-                  <Button
-                    type="button"
-                    variant={voice.speakReplies ? "secondary" : "ghost"}
-                    size="icon"
-                    className="h-7 w-7"
-                    onClick={() => voice.setSpeakReplies((v) => !v)}
-                    title={
-                      voice.speakReplies
-                        ? "Disable spoken replies"
-                        : "Read assistant replies aloud"
-                    }
-                  >
-                    {voice.speakReplies ? (
-                      <Volume2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <VolumeX className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-                )}
-                <Badge variant="outline" className="h-7 capitalize">
-                  {derivedParticleState}
-                </Badge>
-                <Badge variant="outline" className="h-7">
-                  {formatTokens(usage.total_tokens)} tok
-                  {usage.context_pct ? ` · ${usage.context_pct}%` : ""}
-                </Badge>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={() => setShowChatOverlay((v) => !v)}
-                  title={showChatOverlay ? "Hide chat overlay" : "Show chat overlay"}
-                >
-                  {showChatOverlay ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={() => setShowWorkspacePanel((v) => !v)}
-                  title={
-                    showWorkspacePanel
-                      ? "Hide files & diff panel"
-                      : "Show files & diff panel"
-                  }
-                >
-                  {showWorkspacePanel ? (
-                    <PanelRightClose className="h-3.5 w-3.5" />
-                  ) : (
-                    <PanelRightOpen className="h-3.5 w-3.5" />
-                  )}
-                </Button>
-                {isRunning && (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    className="h-7"
-                    onClick={() => api.stopRun(activeSession.id)}
-                  >
-                    <Square className="h-3 w-3 fill-current" />
-                    Stop
-                  </Button>
-                )}
-              </div>
-            </header>
-
             {errorBanner && (
-              <div className="relative z-10 flex items-center justify-between border-b border-red-900/60 bg-red-950/75 px-4 py-2 text-xs text-red-200 backdrop-blur-md">
+              <div
+                className={cn(
+                  "relative z-20 flex items-center justify-between border-b border-red-900/60 bg-red-950/75 px-4 py-2 text-xs text-red-200 backdrop-blur-md transition-[margin] duration-200",
+                )}
+              >
                 <span>{errorBanner}</span>
                 <button
                   type="button"
@@ -926,10 +980,15 @@ export default function App() {
               </div>
             )}
 
-            {/* Open Agent Stage + Edge-Pinned Floating Chat Rail */}
+            {/* Open Agent Stage + Animated Edge-Pinned Floating Chat Rail */}
             <div className="pointer-events-none relative z-10 flex min-h-0 flex-1 items-end justify-between gap-3 p-3">
-              {/* Unobstructed agent stage status pill (bottom-left) */}
-              <div className="hidden items-center gap-2 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1.5 text-[11px] text-zinc-300 backdrop-blur-md md:inline-flex">
+              {/* Unobstructed agent stage status pill (glides right of left drawer) */}
+              <div
+                className={cn(
+                  "drawer-panel hidden items-center gap-2 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1.5 text-[11px] text-zinc-300 backdrop-blur-md md:inline-flex",
+                  showSessionsPanel ? "translate-x-60" : "translate-x-0",
+                )}
+              >
                 <span
                   className={`h-2 w-2 rounded-full ${
                     derivedParticleState === "error"
@@ -945,8 +1004,23 @@ export default function App() {
                 )}
               </div>
 
-              {showChatOverlay ? (
-                <section className="pointer-events-auto relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-950/82 shadow-2xl backdrop-blur-xl md:w-[400px] xl:w-[440px]">
+              <div
+                className={cn(
+                  "drawer-panel relative h-full w-full md:w-[400px] xl:w-[440px]",
+                  showWorkspacePanel
+                    ? "lg:-translate-x-72 xl:-translate-x-80"
+                    : "translate-x-0",
+                )}
+              >
+                <section
+                  aria-hidden={!showChatOverlay}
+                  className={cn(
+                    "pointer-events-auto flex h-full w-full flex-col overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-950/84 shadow-2xl backdrop-blur-xl transition-[opacity,transform] duration-200 ease-[var(--ease-out)]",
+                    showChatOverlay
+                      ? "scale-100 opacity-100"
+                      : "pointer-events-none scale-[0.96] opacity-0",
+                  )}
+                >
                   <div className="flex items-center justify-between border-b border-zinc-800/80 px-3.5 py-2 text-[11px]">
                     <span className="font-medium text-zinc-300">
                       Session Chat
@@ -1194,18 +1268,21 @@ export default function App() {
                     </Button>
                   </form>
                 </section>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="pointer-events-auto rounded-full border border-zinc-700 bg-zinc-950/85 px-3.5 text-xs shadow-lg backdrop-blur-md"
-                  onClick={() => setShowChatOverlay(true)}
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  Show Chat
-                </Button>
-              )}
+                {!showChatOverlay && (
+                  <div className="pointer-events-none absolute bottom-0 right-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="pointer-events-auto rounded-full border border-zinc-700 bg-zinc-950/85 px-3.5 text-xs shadow-lg backdrop-blur-md"
+                      onClick={() => setShowChatOverlay(true)}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Show Chat
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
           </>
         ) : (
@@ -1222,18 +1299,17 @@ export default function App() {
             </div>
           </div>
         )}
-      </main>
 
-      {activeSession && showWorkspacePanel && (
         <WorkspacePanel
+          open={Boolean(activeSession && showWorkspacePanel)}
           files={files}
           selectedPath={selectedPath}
           fileContent={fileContent}
           diffText={diffText}
           onSelectFile={handleSelectFile}
-          onRefresh={() => loadWorkspace(activeSession.id)}
+          onRefresh={() => activeSession && loadWorkspace(activeSession.id)}
         />
-      )}
+      </main>
 
       <ApiKeyModal
         open={keysModalOpen}
