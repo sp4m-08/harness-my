@@ -70,6 +70,7 @@ const STARTER_PROMPTS = [
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [localMode, setLocalMode] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
@@ -143,6 +144,7 @@ export default function App() {
       .me()
       .then(async (res) => {
         setUser(res.user);
+        setLocalMode(Boolean(res.local_mode));
         const list = await refreshMeta();
         setActiveId((prev) => prev || list[0]?.id || null);
       })
@@ -983,15 +985,17 @@ export default function App() {
             <KeyRound className="h-3.5 w-3.5" />
             <span className="hidden md:inline">Keys ({keys.length})</span>
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            onClick={() => api.logout().then(() => setUser(null))}
-            title="Sign out"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-          </Button>
+          {!localMode && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={() => api.logout().then(() => setUser(null))}
+              title="Sign out"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </Button>
+          )}
         </div>
       </header>
 

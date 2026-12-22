@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
@@ -141,19 +144,79 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 				tok = strings.TrimPrefix(hdr, "Bearer ")
 			}
 		}
+		if strings.TrimSpace(tok) != "" {
+			if claims, vErr := auth.VerifyJWT(s.cfg.JWTSecret, tok); vErr == nil {
+				if _, uErr := s.store.GetUserByID(c.Request.Context(), claims.UserID); uErr == nil {
+					c.Set("userID", claims.UserID)
+					c.Set("userEmail", claims.Email)
+					c.Next()
+					return
+				}
+			}
+		}
+
+		// In local/desktop SQLite mode, auto-provision and authenticate the OS local
+		// profile so users never hit a sign-up/login screen on their own hardware.
+		if s.cfg.DatabaseDriver == "sqlite" {
+			localUser, lErr := s.ensureLocalUser(c.Request.Context())
+			if lErr != nil {
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "failed to initialize local profile"})
+				return
+			}
+			newTok, tErr := auth.IssueJWT(s.cfg.JWTSecret, localUser.ID, localUser.Email, 30*24*time.Hour)
+			if tErr == nil {
+				s.setAuthCookie(c, newTok)
+			}
+			c.Set("userID", localUser.ID)
+			c.Set("userEmail", localUser.Email)
+			c.Next()
+			return
+		}
+
 		if strings.TrimSpace(tok) == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 			return
 		}
-		claims, err := auth.VerifyJWT(s.cfg.JWTSecret, tok)
-		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired session"})
-			return
-		}
-		c.Set("userID", claims.UserID)
-		c.Set("userEmail", claims.Email)
-		c.Next()
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired session"})
 	}
+}
+
+func localProfileEmail() string {
+	raw := ""
+	if u, err := user.Current(); err == nil && strings.TrimSpace(u.Username) != "" {
+		raw = u.Username
+		if idx := strings.LastIndexAny(raw, `\/`); idx >= 0 {
+			raw = raw[idx+1:]
+		}
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("USERNAME"))
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("USER"))
+	}
+	return safeDirSlug(raw, "local") + "@local.desktop"
+}
+
+func (s *Server) ensureLocalUser(ctx context.Context) (store.User, error) {
+	email := localProfileEmail()
+	if existing, err := s.store.GetUserByEmail(ctx, email); err == nil {
+		return existing, nil
+	}
+	buf := make([]byte, 32)
+	_, _ = rand.Read(buf)
+	hash, err := auth.HashPassword(hex.EncodeToString(buf))
+	if err != nil {
+		return store.User{}, err
+	}
+	created, err := s.store.CreateUser(ctx, email, hash)
+	if err != nil {
+		if existing, gErr := s.store.GetUserByEmail(ctx, email); gErr == nil {
+			return existing, nil
+		}
+		return store.User{}, err
+	}
+	return created, nil
 }
 
 func (s *Server) setAuthCookie(c *gin.Context, token string) {
@@ -247,7 +310,10 @@ func (s *Server) me(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"user": user})
+	c.JSON(http.StatusOK, gin.H{
+		"user":       user,
+		"local_mode": s.cfg.DatabaseDriver == "sqlite",
+	})
 }
 
 func (s *Server) listKeys(c *gin.Context) {

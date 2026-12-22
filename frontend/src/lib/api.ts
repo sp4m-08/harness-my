@@ -30,7 +30,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getRegistry: () => req<Registry>("/api/registry"),
-  me: () => req<{ user: User }>("/api/auth/me"),
+  me: () => req<{ user: User; local_mode?: boolean }>("/api/auth/me"),
   register: (email: string, password: string) =>
     req<{ user: User }>("/api/auth/register", {
       method: "POST",
