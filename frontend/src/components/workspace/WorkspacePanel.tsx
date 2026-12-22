@@ -46,6 +46,7 @@ export function WorkspacePanel({
         (f) =>
           !f.path.includes("__pycache__") &&
           !f.path.endsWith(".pyc") &&
+          !f.path.startsWith(".harness_logs") &&
           f.path !== ".preview.png",
       ),
     [files],

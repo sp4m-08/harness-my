@@ -254,3 +254,68 @@ func TestRunnerDefaultsEffortTempPonytailAndPrunesOldTools(t *testing.T) {
 		t.Fatalf("expected positive SavedTokens, got %d", res.SavedTokens)
 	}
 }
+
+func TestRunnerLoadsAgentsMemoryAndTriggersVerificationHook(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "AGENTS.md"), []byte("Always run python3 -m unittest."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &model.FakeProvider{
+		Turns: []model.FakeTurn{
+			{
+				Events: []model.StreamEvent{
+					{
+						Type: model.EventToolCall,
+						ToolCall: &model.ToolCall{
+							ID:        "call_write",
+							Name:      "write_file",
+							Arguments: json.RawMessage(`{"path":"app.py","content":"print('hi')\n"}`),
+						},
+					},
+					{Type: model.EventDone, StopReason: "tool_calls"},
+				},
+			},
+			// Model tries to finish immediately after writing without verifying!
+			{
+				Events: []model.StreamEvent{
+					{Type: model.EventTextDelta, TextDelta: "Done!"},
+					{Type: model.EventDone, StopReason: "stop"},
+				},
+			},
+			// After VERIFICATION HOOK nudge, model finishes.
+			{
+				Events: []model.StreamEvent{
+					{Type: model.EventTextDelta, TextDelta: "Verified."},
+					{Type: model.EventDone, StopReason: "stop"},
+				},
+			},
+		},
+	}
+
+	res, err := NewRunner().Run(context.Background(), RunConfig{
+		SessionID:     "sess-verify-hook",
+		WorkspaceRoot: ws,
+		Provider:      fake,
+		APIKey:        "test-key",
+		Model:         config.ModelSpec{ID: "fake/model", ContextWindow: 16000, SupportsTools: true},
+		Mode:          mustMode(t, "action", true),
+		Tools:         tools.NewDefaultRegistry(),
+	}, nil, "Create app.py")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.StopReason != "completed" {
+		t.Fatalf("expected completed, got %s", res.StopReason)
+	}
+	if len(fake.Requests) != 3 {
+		t.Fatalf("expected 3 provider turns (write -> premature stop -> verification nudge), got %d", len(fake.Requests))
+	}
+	if !strings.Contains(fake.Requests[0].Messages[0].Content, "Always run python3 -m unittest.") {
+		t.Fatalf("expected AGENTS.md memory in system prompt")
+	}
+	lastUserOrHook := fake.Requests[2].Messages[len(fake.Requests[2].Messages)-1]
+	if !strings.Contains(lastUserOrHook.Content, "[VERIFICATION HOOK]") {
+		t.Fatalf("expected [VERIFICATION HOOK] message on turn 3, got %q", lastUserOrHook.Content)
+	}
+}

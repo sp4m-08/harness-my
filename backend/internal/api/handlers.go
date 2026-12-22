@@ -593,7 +593,7 @@ func (s *Server) listWorkspaceFiles(c *gin.Context) {
 		if walkErr != nil || p == sess.WorkspacePath {
 			return nil
 		}
-		if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules" || d.Name() == ".harness_logs") {
 			return filepath.SkipDir
 		}
 		rel, _ := filepath.Rel(sess.WorkspacePath, p)

@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 
 	"harness_custom/internal/model"
 	"harness_custom/internal/sandbox"
@@ -22,6 +25,7 @@ const (
 // ExecutionContext provides isolated session resources to a tool handler.
 type ExecutionContext struct {
 	SessionID     string
+	CallID        string
 	WorkspaceRoot string
 	Sandbox       sandbox.Sandbox
 }
@@ -98,4 +102,40 @@ func TruncateOutput(s string, maxChars int) (string, bool) {
 	tail := maxChars / 3
 	omitted := len(s) - head - tail
 	return fmt.Sprintf("%s\n\n... [truncated %d characters] ...\n\n%s", s[:head], omitted, s[len(s)-tail:]), true
+}
+
+// TruncateAndOffload keeps head+tail in context and writes oversized full outputs
+// into .harness_logs/<call_id>.log so the model can inspect omitted lines via read_file.
+func TruncateAndOffload(execCtx ExecutionContext, s string, maxChars int) (string, bool) {
+	if maxChars <= 0 {
+		maxChars = MaxToolOutputChars
+	}
+	if len(s) <= maxChars {
+		return s, false
+	}
+	truncated, _ := TruncateOutput(s, maxChars)
+	if execCtx.WorkspaceRoot == "" {
+		return truncated, true
+	}
+	safeID := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, execCtx.CallID)
+	if safeID == "" {
+		safeID = "tool_output"
+	}
+	relLog := filepath.ToSlash(filepath.Join(".harness_logs", safeID+".log"))
+	target, err := SafeResolve(execCtx.WorkspaceRoot, relLog)
+	if err != nil {
+		return truncated, true
+	}
+	if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr != nil {
+		return truncated, true
+	}
+	if wErr := os.WriteFile(target, []byte(s), 0o644); wErr != nil {
+		return truncated, true
+	}
+	return fmt.Sprintf("%s\n\n[full output (%d chars) saved to %s — use read_file with start_line/end_line or search to inspect omitted lines]", truncated, len(s), relLog), true
 }

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// NewDefaultRegistry returns all six built-in coding tools.
+// NewDefaultRegistry returns all built-in coding tools.
 func NewDefaultRegistry() *Registry {
 	return NewRegistry(
 		listFilesTool{},
@@ -23,11 +23,12 @@ func NewDefaultRegistry() *Registry {
 		writeFileTool{},
 		editFileTool{},
 		runCommandTool{},
+		updateTasksTool{},
 	)
 }
 
 func skipDir(name string) bool {
-	return name == ".git" || name == "node_modules" || name == "dist" || name == ".next"
+	return name == ".git" || name == "node_modules" || name == "dist" || name == ".next" || name == ".harness_logs"
 }
 
 // 1. list_files
@@ -109,7 +110,7 @@ func (listFilesTool) Execute(_ context.Context, execCtx ExecutionContext, raw js
 		out += "\n... [listing capped at 300 entries]"
 	}
 	out, savedChars := CompactOutput(out)
-	out, truncated := TruncateOutput(out, MaxToolOutputChars)
+	out, truncated := TruncateAndOffload(execCtx, out, MaxToolOutputChars)
 	return Result{Output: out, IsTruncated: truncated, SavedTokens: savedChars / 4}, nil
 }
 
@@ -175,7 +176,7 @@ func (readFileTool) Execute(_ context.Context, execCtx ExecutionContext, raw jso
 	for i := start; i <= end; i++ {
 		fmt.Fprintf(&b, "%4d | %s\n", i, lines[i-1])
 	}
-	out, truncated := TruncateOutput(b.String(), MaxToolOutputChars)
+	out, truncated := TruncateAndOffload(execCtx, b.String(), MaxToolOutputChars)
 	return Result{Output: out, IsTruncated: truncated}, nil
 }
 
@@ -278,7 +279,7 @@ func (searchTool) Execute(_ context.Context, execCtx ExecutionContext, raw json.
 		out = strings.Join(matches, "\n")
 	}
 	out, savedChars := CompactOutput(out)
-	out, truncated := TruncateOutput(out, MaxToolOutputChars)
+	out, truncated := TruncateAndOffload(execCtx, out, MaxToolOutputChars)
 	return Result{Output: out, IsTruncated: truncated, SavedTokens: savedChars / 4}, nil
 }
 
@@ -447,7 +448,7 @@ func (runCommandTool) Execute(ctx context.Context, execCtx ExecutionContext, raw
 	}
 	compactedOut, savedChars := CompactOutput(res.Output)
 	formatted := fmt.Sprintf("exit_code=%d duration_ms=%d\n%s", res.ExitCode, res.DurationMs, compactedOut)
-	out, truncated := TruncateOutput(formatted, MaxToolOutputChars)
+	out, truncated := TruncateAndOffload(execCtx, formatted, MaxToolOutputChars)
 	return Result{Output: out, IsTruncated: truncated, SavedTokens: savedChars / 4}, nil
 }
 
@@ -477,4 +478,72 @@ func checkSyntaxInSandbox(ctx context.Context, execCtx ExecutionContext, relPath
 		return "[SYNTAX CHECK FAILED]\n" + strings.TrimSpace(res.Output)
 	}
 	return "[syntax ok]"
+}
+
+// 7. update_tasks
+type updateTasksTool struct{}
+
+func (updateTasksTool) Name() string               { return "update_tasks" }
+func (updateTasksTool) Permission() PermissionLevel { return PermWrite }
+func (updateTasksTool) Description() string {
+	return "Create or update structured feature/task progress in tasks.json (status: pending, in_progress, passing, or failed)."
+}
+func (updateTasksTool) Schema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"tasks"},
+		"properties": map[string]any{
+			"tasks": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":     "object",
+					"required": []string{"id", "title", "status"},
+					"properties": map[string]any{
+						"id":     map[string]any{"type": "string"},
+						"title":  map[string]any{"type": "string"},
+						"status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "passing", "failed"}},
+					},
+				},
+			},
+		},
+	}
+}
+
+func (updateTasksTool) Execute(_ context.Context, execCtx ExecutionContext, raw json.RawMessage) (Result, error) {
+	type taskItem struct {
+		ID     string `json:"id"`
+		Title  string `json:"title"`
+		Status string `json:"status"`
+	}
+	var args struct {
+		Tasks []taskItem `json:"tasks"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return Result{}, fmt.Errorf("invalid arguments: %w", err)
+	}
+	counts := map[string]int{}
+	for _, item := range args.Tasks {
+		switch item.Status {
+		case "pending", "in_progress", "passing", "failed":
+			counts[item.Status]++
+		default:
+			return Result{}, fmt.Errorf("invalid status %q for task %q", item.Status, item.ID)
+		}
+	}
+	target, err := SafeResolve(execCtx.WorkspaceRoot, "tasks.json")
+	if err != nil {
+		return Result{}, err
+	}
+	pretty, err := json.MarshalIndent(args.Tasks, "", "  ")
+	if err != nil {
+		return Result{}, err
+	}
+	if err := os.WriteFile(target, append(pretty, '\n'), 0o644); err != nil {
+		return Result{}, err
+	}
+	return Result{
+		Output: fmt.Sprintf("Updated tasks.json (%d tasks: %d passing, %d in_progress, %d pending, %d failed)",
+			len(args.Tasks), counts["passing"], counts["in_progress"], counts["pending"], counts["failed"]),
+		ChangedPaths: []string{"tasks.json"},
+	}, nil
 }
