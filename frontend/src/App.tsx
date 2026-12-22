@@ -8,11 +8,11 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Eye,
   EyeOff,
   FolderOpen,
   KeyRound,
   LogOut,
+  MessageSquare,
   Mic,
   MicOff,
   PanelLeftClose,
@@ -113,7 +113,7 @@ export default function App() {
   const [showWorkspacePanel, setShowWorkspacePanel] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 768 : false,
   );
-  const [showChatOverlay, setShowChatOverlay] = useState(true);
+  const [showChatOverlay, setShowChatOverlay] = useState(false);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -546,7 +546,6 @@ export default function App() {
       const text = raw.trim();
       if (!activeSession || !text) return;
       setErrorBanner(null);
-      setShowChatOverlay(true);
       stickToBottomRef.current = true;
       setPromptInput("");
       setMessages((prev) => [
@@ -599,11 +598,13 @@ export default function App() {
   });
   speakRef.current = voice.speak;
 
-  const derivedParticleState: ParticleAgentState = voice.active
-    ? "listening"
-    : !isRunning && promptInput.trim().length > 0
-      ? "listening"
-      : agentVisualState;
+  const derivedParticleState: ParticleAgentState = voice.isSpeaking
+    ? "speaking"
+    : isRunning
+      ? agentVisualState
+      : voice.active || promptInput.trim().length > 0
+        ? "listening"
+        : agentVisualState;
 
   useEffect(() => {
     if (!authModalOpen && !localModalOpen) return;
@@ -1051,26 +1052,27 @@ export default function App() {
                   </>
                 )}
               </Button>
-              {voice.active && (
-                <Button
-                  type="button"
-                  variant={voice.speakReplies ? "secondary" : "ghost"}
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={() => voice.setSpeakReplies((v) => !v)}
-                  title={
-                    voice.speakReplies
-                      ? "Disable spoken replies"
-                      : "Read assistant replies aloud"
-                  }
-                >
-                  {voice.speakReplies ? (
-                    <Volume2 className="h-3.5 w-3.5" />
-                  ) : (
-                    <VolumeX className="h-3.5 w-3.5" />
-                  )}
-                </Button>
-              )}
+              <Button
+                type="button"
+                variant={voice.speakReplies ? "secondary" : "ghost"}
+                size="icon"
+                className="h-8 w-8 sm:h-7 sm:w-7"
+                onClick={() => {
+                  if (voice.isSpeaking) voice.stopSpeaking();
+                  voice.setSpeakReplies((v) => !v);
+                }}
+                title={
+                  voice.speakReplies
+                    ? "Text-to-Speech: On (click to mute)"
+                    : "Text-to-Speech: Off (click to unmute)"
+                }
+              >
+                {voice.speakReplies ? (
+                  <Volume2 className={cn("h-3.5 w-3.5", voice.isSpeaking && "animate-pulse text-emerald-400")} />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" />
+                )}
+              </Button>
               <Badge variant="outline" className="hidden h-7 sm:inline-flex">
                 {formatTokens(usage.total_tokens)} tok
                 {usage.saved_tokens
@@ -1079,17 +1081,14 @@ export default function App() {
                 {usage.context_pct ? ` · ${usage.context_pct}%` : ""}
               </Badge>
               <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7"
+                variant={showChatOverlay ? "secondary" : "ghost"}
+                size="sm"
+                className="h-8 gap-1.5 px-2 sm:h-7"
                 onClick={() => setShowChatOverlay((v) => !v)}
-                title={showChatOverlay ? "Hide chat rail" : "Show chat rail"}
+                title={showChatOverlay ? "Close chat panel" : "Open chat panel"}
               >
-                {showChatOverlay ? (
-                  <EyeOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" />
-                )}
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Chat</span>
               </Button>
               <Button
                 variant="ghost"
@@ -1270,7 +1269,7 @@ export default function App() {
               </div>
             )}
 
-            {/* Open Agent Stage + Animated Edge-Pinned Floating Chat Rail */}
+            {/* Open Agent Stage: Voice-First Dock (default) + Manual Session Chat Rail */}
             <div className="pointer-events-none relative z-10 flex min-h-0 flex-1 items-end justify-between gap-2 p-2 sm:gap-3 sm:p-3">
               {/* Unobstructed agent stage status pill (glides right of left drawer) */}
               <div
@@ -1289,11 +1288,166 @@ export default function App() {
                   }`}
                 />
                 <span className="capitalize">{derivedParticleState}</span>
-                {voice.active && (
+                {voice.isSpeaking ? (
+                  <button
+                    type="button"
+                    onClick={voice.stopSpeaking}
+                    className="pointer-events-auto ml-1 rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-200 hover:bg-zinc-700"
+                  >
+                    Mute reply
+                  </button>
+                ) : voice.active ? (
                   <span className="text-zinc-500">· Mic live</span>
-                )}
+                ) : null}
               </div>
 
+              {!showChatOverlay ? (
+                <div
+                  className={cn(
+                    "pointer-events-none flex flex-1 justify-center pb-[max(0.5rem,env(safe-area-inset-bottom))] transition-[padding] duration-250 ease-[var(--ease-drawer)]",
+                    stageSlotPadding,
+                  )}
+                >
+                <div className="pointer-events-none flex w-full max-w-xl flex-col items-center gap-2.5">
+                  {pendingApprovals.map((ap) => (
+                    <div
+                      key={ap.id}
+                      className="pointer-events-auto w-full rounded-2xl border border-amber-700/70 bg-amber-950/85 p-3 text-xs shadow-xl backdrop-blur-xl"
+                    >
+                      <div className="mb-1.5 font-semibold text-amber-200">
+                        {ap.approval_type === "plan"
+                          ? "Approve Plan?"
+                          : `Approve ${ap.payload.tool_name} (${ap.payload.permission})?`}
+                      </div>
+                      {ap.payload.arguments ? (
+                        <pre className="mb-2 max-h-24 overflow-auto rounded-lg bg-black/70 p-2 font-mono text-[11px] text-zinc-300">
+                          {JSON.stringify(ap.payload.arguments, null, 2)}
+                        </pre>
+                      ) : null}
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            api.decideApproval(activeSession.id, ap.id, "approved")
+                          }
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Approve
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() =>
+                            api.decideApproval(activeSession.id, ap.id, "rejected")
+                          }
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+
+                  {(streamText || voice.isSpeaking || voice.lastSpokenText) && (
+                    <div className="pointer-events-auto w-full rounded-2xl border border-zinc-800/90 bg-zinc-950/82 px-4 py-2.5 shadow-xl backdrop-blur-xl">
+                      <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 rounded-full",
+                              voice.isSpeaking
+                                ? "animate-pulse bg-emerald-400"
+                                : isRunning
+                                  ? "animate-pulse bg-amber-400"
+                                  : "bg-zinc-500",
+                            )}
+                          />
+                          {voice.isSpeaking
+                            ? "Speaking"
+                            : isRunning
+                              ? "Thinking"
+                              : "Last response"}
+                        </span>
+                        {voice.isSpeaking && (
+                          <button
+                            type="button"
+                            onClick={voice.stopSpeaking}
+                            className="rounded px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                          >
+                            Stop audio
+                          </button>
+                        )}
+                      </div>
+                      <p className="line-clamp-3 text-xs leading-relaxed text-zinc-200">
+                        {streamText || voice.lastSpokenText}
+                      </p>
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={handleSend}
+                    className="pointer-events-auto flex w-full items-center gap-2 rounded-full border border-zinc-800/90 bg-zinc-950/88 p-1.5 shadow-2xl backdrop-blur-xl"
+                  >
+                    <Button
+                      type="button"
+                      variant={voice.active ? "default" : "outline"}
+                      size="icon"
+                      onClick={voice.toggle}
+                      className={cn(
+                        "h-9 w-9 shrink-0 rounded-full",
+                        voice.active && "bg-white text-zinc-950 hover:bg-zinc-200",
+                      )}
+                      title={
+                        voice.active
+                          ? "Stop voice listening"
+                          : "Start voice chat"
+                      }
+                    >
+                      {voice.active ? (
+                        <Mic className="h-4 w-4 animate-pulse" />
+                      ) : (
+                        <MicOff className="h-4 w-4" />
+                      )}
+                    </Button>
+                    <Input
+                      value={promptInput}
+                      onChange={(e) => setPromptInput(e.target.value)}
+                      placeholder={
+                        voice.isSpeaking
+                          ? "Speaking reply..."
+                          : voice.active
+                            ? "Listening — speak now..."
+                            : "Speak or type a coding task..."
+                      }
+                      disabled={isRunning}
+                      className="h-9 border-0 bg-transparent px-1 text-xs shadow-none focus-visible:ring-0"
+                    />
+                    {promptInput.trim() && (
+                      <Button
+                        type="submit"
+                        size="icon"
+                        disabled={isRunning}
+                        className="h-8 w-8 shrink-0 rounded-full"
+                        title="Send"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 shrink-0 gap-1.5 rounded-full px-2.5 text-xs text-zinc-300 hover:bg-zinc-800"
+                      onClick={() => setShowChatOverlay(true)}
+                      title="Open full chat history"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      <span>Chat</span>
+                    </Button>
+                  </form>
+                </div>
+                </div>
+              ) : (
               <div
                 className={cn(
                   "drawer-panel relative h-full min-w-0 w-full md:w-[380px] xl:w-[440px]",
@@ -1564,21 +1718,8 @@ export default function App() {
                     </Button>
                   </form>
                 </section>
-                {!showChatOverlay && (
-                  <div className="pointer-events-none absolute bottom-0 right-0">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      className="pointer-events-auto rounded-full border border-zinc-700 bg-zinc-950/85 px-3.5 text-xs shadow-lg backdrop-blur-md"
-                      onClick={() => setShowChatOverlay(true)}
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      Show Chat
-                    </Button>
-                  </div>
-                )}
               </div>
+              )}
             </div>
           </>
         ) : (

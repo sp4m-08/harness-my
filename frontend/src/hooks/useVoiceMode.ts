@@ -36,6 +36,43 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+function stripMarkdownForSpeech(raw: string): string {
+  let s = raw
+    // Avoid reading long fenced code blocks character-by-character.
+    .replace(/```[\s\S]*?```/g, " Code snippet is ready in the workspace. ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/[*_~>|]/g, " ")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (s.length > 900) {
+    s = s.slice(0, 900).replace(/\s+\S*$/, "") + ".";
+  }
+  return s;
+}
+
+function splitSpeechChunks(text: string, maxLen = 200): string[] {
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  const chunks: string[] = [];
+  let current = "";
+  for (const sent of sentences) {
+    const clean = sent.trim();
+    if (!clean) continue;
+    if ((current + " " + clean).trim().length <= maxLen) {
+      current = (current + " " + clean).trim();
+    } else {
+      if (current) chunks.push(current);
+      current = clean;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.length > 0 ? chunks : [text];
+}
+
 interface UseVoiceModeOptions {
   paused: boolean;
   onInterimTranscript: (text: string) => void;
@@ -50,19 +87,35 @@ export function useVoiceMode({
   onError,
 }: UseVoiceModeOptions) {
   const [active, setActive] = useState(false);
-  const [speakReplies, setSpeakReplies] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [lastSpokenText, setLastSpokenText] = useState("");
   const [supported] = useState(() => getSpeechRecognitionCtor() !== null);
+  const [ttsSupported] = useState(
+    () => typeof window !== "undefined" && "speechSynthesis" in window,
+  );
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const activeRef = useRef(active);
   const pausedRef = useRef(paused);
+  const speakingRef = useRef(isSpeaking);
   const speakRepliesRef = useRef(speakReplies);
+  const speakTokenRef = useRef(0);
   const callbacksRef = useRef({ onInterimTranscript, onFinalTranscript, onError });
 
   activeRef.current = active;
-  pausedRef.current = paused;
+  speakingRef.current = isSpeaking;
+  pausedRef.current = paused || isSpeaking;
   speakRepliesRef.current = speakReplies;
   callbacksRef.current = { onInterimTranscript, onFinalTranscript, onError };
+
+  const stopSpeaking = useCallback(() => {
+    speakTokenRef.current += 1;
+    setIsSpeaking(false);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
 
   const stopRecognition = useCallback(() => {
     if (recognitionRef.current) {
@@ -80,7 +133,7 @@ export function useVoiceMode({
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       callbacksRef.current.onError(
-        "Voice mode is not supported in this browser (requires Web Speech API).",
+        "Voice input is not supported in this browser (requires Web Speech API).",
       );
       setActive(false);
       return;
@@ -126,7 +179,7 @@ export function useVoiceMode({
     };
 
     rec.onend = () => {
-      // Keep listening continuously while Voice Mode remains active.
+      // Keep listening continuously while Voice Mode remains active and unpaused.
       if (activeRef.current && !pausedRef.current) {
         try {
           rec.start();
@@ -147,44 +200,89 @@ export function useVoiceMode({
   useEffect(() => {
     if (!active) {
       stopRecognition();
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
       return;
     }
-    if (paused) {
+    if (paused || isSpeaking) {
       stopRecognition();
       return;
     }
     startRecognition();
     return () => stopRecognition();
-  }, [active, paused, startRecognition, stopRecognition]);
+  }, [active, paused, isSpeaking, startRecognition, stopRecognition]);
+
+  useEffect(() => {
+    return () => {
+      stopRecognition();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [stopRecognition]);
 
   const toggle = useCallback(() => {
     if (!supported) {
       callbacksRef.current.onError(
-        "Voice mode is not supported in this browser (use Chrome or Edge).",
+        "Voice input is not supported in this browser (use Chrome or Edge).",
       );
       return;
     }
+    if (speakingRef.current) {
+      stopSpeaking();
+    }
     setActive((v) => !v);
-  }, [supported]);
+  }, [supported, stopSpeaking]);
 
-  const speak = useCallback((text: string) => {
-    if (!activeRef.current || !speakRepliesRef.current || !text.trim()) return;
-    if (!("speechSynthesis" in window)) return;
+  const speak = useCallback((rawText: string) => {
+    const clean = stripMarkdownForSpeech(rawText);
+    if (!clean) return;
+    setLastSpokenText(clean);
+    if (!speakRepliesRef.current) return;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+
+    const token = ++speakTokenRef.current;
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.05;
-    window.speechSynthesis.speak(utter);
+    const chunks = splitSpeechChunks(clean);
+
+    const speakChunk = (idx: number) => {
+      if (speakTokenRef.current !== token || idx >= chunks.length) {
+        if (speakTokenRef.current === token) {
+          setIsSpeaking(false);
+        }
+        return;
+      }
+      const utter = new SpeechSynthesisUtterance(chunks[idx]);
+      utter.rate = 1.04;
+      utter.onstart = () => {
+        if (speakTokenRef.current === token) {
+          setIsSpeaking(true);
+        }
+      };
+      utter.onend = () => {
+        if (speakTokenRef.current !== token) return;
+        speakChunk(idx + 1);
+      };
+      utter.onerror = () => {
+        if (speakTokenRef.current === token) {
+          setIsSpeaking(false);
+        }
+      };
+      setIsSpeaking(true);
+      window.speechSynthesis.speak(utter);
+    };
+
+    speakChunk(0);
   }, []);
 
   return {
     active,
     supported,
+    ttsSupported,
     speakReplies,
     setSpeakReplies,
+    isSpeaking,
+    lastSpokenText,
     toggle,
     speak,
+    stopSpeaking,
   };
 }
