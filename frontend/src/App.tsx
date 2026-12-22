@@ -683,11 +683,16 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Screen: Full-screen ParticleAgent stage + chronological chat */}
+      {/* Main Screen: Full-screen ParticleAgent stage + edge-pinned floating chat rail */}
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-black">
         <ParticleAgent
           state={activeSession ? derivedParticleState : "idle"}
           className="absolute inset-0"
+          slotContainerClassName={
+            activeSession && showChatOverlay
+              ? "md:pr-[420px] xl:pr-[460px]"
+              : ""
+          }
         />
 
         {activeSession ? (
@@ -921,219 +926,287 @@ export default function App() {
               </div>
             )}
 
-            {/* Chat stream */}
-            <div
-              ref={scrollContainerRef}
-              onScroll={() => {
-                const el = scrollContainerRef.current;
-                if (!el) return;
-                const nearBottom =
-                  el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-                stickToBottomRef.current = nearBottom;
-                setShowJumpToBottom(!nearBottom && timeline.entries.length > 0);
-              }}
-              className="pointer-events-none relative z-10 min-h-0 flex-1 overflow-y-auto px-4 py-5"
-            >
-              {showChatOverlay && (
-                <div className="mx-auto flex max-w-3xl flex-col gap-3">
-                  {timeline.entries.length === 0 && !streamText && !isRunning && (
-                    <div className="mt-40 flex flex-wrap justify-center gap-2">
-                      {STARTER_PROMPTS.map((sample) => (
-                        <button
-                          key={sample}
-                          type="button"
-                          onClick={() => void sendPromptText(sample)}
-                          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-zinc-800/90 bg-zinc-950/80 px-3 py-1.5 text-[11px] text-zinc-300 backdrop-blur-md transition-colors hover:border-zinc-600 hover:text-white"
-                        >
-                          <Sparkles className="h-3 w-3 text-zinc-400" />
-                          {sample}
-                        </button>
-                      ))}
+            {/* Open Agent Stage + Edge-Pinned Floating Chat Rail */}
+            <div className="pointer-events-none relative z-10 flex min-h-0 flex-1 items-end justify-between gap-3 p-3">
+              {/* Unobstructed agent stage status pill (bottom-left) */}
+              <div className="hidden items-center gap-2 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1.5 text-[11px] text-zinc-300 backdrop-blur-md md:inline-flex">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    derivedParticleState === "error"
+                      ? "bg-red-400"
+                      : derivedParticleState === "idle"
+                        ? "bg-zinc-400"
+                        : "animate-pulse bg-emerald-400"
+                  }`}
+                />
+                <span className="capitalize">{derivedParticleState}</span>
+                {voice.active && (
+                  <span className="text-zinc-500">· Mic live</span>
+                )}
+              </div>
+
+              {showChatOverlay ? (
+                <section className="pointer-events-auto relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-950/82 shadow-2xl backdrop-blur-xl md:w-[400px] xl:w-[440px]">
+                  <div className="flex items-center justify-between border-b border-zinc-800/80 px-3.5 py-2 text-[11px]">
+                    <span className="font-medium text-zinc-300">
+                      Session Chat
+                    </span>
+                    <div className="flex items-center gap-2 text-zinc-500">
+                      <span>{timeline.entries.length} msgs</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowChatOverlay(false)}
+                        className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                        title="Minimize chat rail"
+                      >
+                        <EyeOff className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  )}
+                  </div>
 
-                  {timeline.entries.map(({ msg, tools }) => {
-                    if (msg.role === "user") {
-                      return (
-                        <div
-                          key={msg.id}
-                          className="pointer-events-auto ml-auto max-w-xl rounded-2xl border border-zinc-700/80 bg-zinc-800/90 px-4 py-2.5 text-[13px] leading-relaxed text-zinc-100 shadow-lg backdrop-blur-md"
-                        >
-                          <div className="whitespace-pre-wrap">{msg.content}</div>
-                        </div>
+                  <div
+                    ref={scrollContainerRef}
+                    onScroll={() => {
+                      const el = scrollContainerRef.current;
+                      if (!el) return;
+                      const nearBottom =
+                        el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+                      stickToBottomRef.current = nearBottom;
+                      setShowJumpToBottom(
+                        !nearBottom && timeline.entries.length > 0,
                       );
-                    }
-
-                    const hasText = msg.content.trim() !== "";
-                    const hasReasoning = (msg.reasoning_content?.trim() ?? "") !== "";
-
-                    return (
-                      <div key={msg.id} className="flex flex-col gap-2">
-                        {hasText ? (
-                          <div className="pointer-events-auto max-w-3xl rounded-2xl border border-zinc-800/90 bg-zinc-950/88 px-4 py-3 shadow-xl backdrop-blur-md">
-                            {hasReasoning && (
-                              <details className="mb-2.5 rounded-xl border border-zinc-800/80 bg-black/50 px-3 py-1.5">
-                                <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
-                                  <Brain className="h-3 w-3" />
-                                  Thinking
-                                </summary>
-                                <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-400">
-                                  {msg.reasoning_content}
-                                </pre>
-                              </details>
-                            )}
-                            <MarkdownMessage content={msg.content} />
+                    }}
+                    className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3"
+                  >
+                    {timeline.entries.length === 0 &&
+                      !streamText &&
+                      !isRunning && (
+                        <div className="flex h-full flex-col justify-end gap-2 pb-2">
+                          <div className="text-[11px] text-zinc-500">
+                            Quick start
                           </div>
-                        ) : hasReasoning ? (
-                          <details className="pointer-events-auto max-w-2xl rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-3 py-1.5 backdrop-blur-md">
-                            <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
-                              <Brain className="h-3 w-3" />
-                              Thinking step
-                            </summary>
-                            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-400">
-                              {msg.reasoning_content}
-                            </pre>
-                          </details>
-                        ) : null}
-
-                        {tools.length > 0 && (
-                          <div className="pointer-events-auto max-w-3xl space-y-1.5">
-                            {tools.map((tc) => (
-                              <ToolCallCard key={tc.call_id + tc.id} item={tc} />
+                          <div className="flex flex-col gap-1.5">
+                            {STARTER_PROMPTS.map((sample) => (
+                              <button
+                                key={sample}
+                                type="button"
+                                onClick={() => void sendPromptText(sample)}
+                                className="inline-flex items-center gap-2 rounded-xl border border-zinc-800/90 bg-zinc-900/70 px-3 py-2 text-left text-[11px] text-zinc-300 transition-colors hover:border-zinc-600 hover:text-white"
+                              >
+                                <Sparkles className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                                <span>{sample}</span>
+                              </button>
                             ))}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {timeline.liveTools.length > 0 && (
-                    <div className="pointer-events-auto max-w-3xl space-y-1.5">
-                      {timeline.liveTools.map((tc) => (
-                        <ToolCallCard key={tc.call_id + tc.id} item={tc} />
-                      ))}
-                    </div>
-                  )}
-
-                  {(streamReasoning || streamText) && (
-                    <div className="pointer-events-auto max-w-3xl rounded-2xl border border-zinc-700/90 bg-zinc-950/90 px-4 py-3 shadow-xl backdrop-blur-md">
-                      <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                        streaming
-                      </div>
-                      {streamReasoning && (
-                        <pre className="mb-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-xl bg-black/60 p-2.5 font-mono text-[11px] text-zinc-400">
-                          {streamReasoning}
-                        </pre>
+                        </div>
                       )}
-                      {streamText && <MarkdownMessage content={streamText} />}
+
+                    {timeline.entries.map(({ msg, tools }) => {
+                      if (msg.role === "user") {
+                        return (
+                          <div
+                            key={msg.id}
+                            className="ml-auto max-w-[88%] rounded-2xl border border-zinc-700/80 bg-zinc-800/90 px-3.5 py-2 text-[12.5px] leading-relaxed text-zinc-100 shadow-md"
+                          >
+                            <div className="whitespace-pre-wrap">
+                              {msg.content}
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const hasText = msg.content.trim() !== "";
+                      const hasReasoning =
+                        (msg.reasoning_content?.trim() ?? "") !== "";
+
+                      return (
+                        <div key={msg.id} className="flex flex-col gap-1.5">
+                          {hasText ? (
+                            <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/75 px-3.5 py-2.5 shadow-md">
+                              {hasReasoning && (
+                                <details className="mb-2 rounded-xl border border-zinc-800/80 bg-black/50 px-2.5 py-1">
+                                  <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
+                                    <Brain className="h-3 w-3" />
+                                    Thinking
+                                  </summary>
+                                  <pre className="mt-1.5 max-h-44 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-400">
+                                    {msg.reasoning_content}
+                                  </pre>
+                                </details>
+                              )}
+                              <MarkdownMessage content={msg.content} />
+                            </div>
+                          ) : hasReasoning ? (
+                            <details className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-2.5 py-1.5">
+                              <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
+                                <Brain className="h-3 w-3" />
+                                Thinking step
+                              </summary>
+                              <pre className="mt-1.5 max-h-44 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-400">
+                                {msg.reasoning_content}
+                              </pre>
+                            </details>
+                          ) : null}
+
+                          {tools.length > 0 && (
+                            <div className="space-y-1.5">
+                              {tools.map((tc) => (
+                                <ToolCallCard
+                                  key={tc.call_id + tc.id}
+                                  item={tc}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {timeline.liveTools.length > 0 && (
+                      <div className="space-y-1.5">
+                        {timeline.liveTools.map((tc) => (
+                          <ToolCallCard key={tc.call_id + tc.id} item={tc} />
+                        ))}
+                      </div>
+                    )}
+
+                    {(streamReasoning || streamText) && (
+                      <div className="rounded-2xl border border-zinc-700/90 bg-zinc-900/85 px-3.5 py-2.5 shadow-md">
+                        <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                          streaming
+                        </div>
+                        {streamReasoning && (
+                          <pre className="mb-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-xl bg-black/60 p-2 font-mono text-[11px] text-zinc-400">
+                            {streamReasoning}
+                          </pre>
+                        )}
+                        {streamText && <MarkdownMessage content={streamText} />}
+                      </div>
+                    )}
+
+                    {pendingApprovals.map((ap) => (
+                      <div
+                        key={ap.id}
+                        className="rounded-2xl border border-amber-700/70 bg-amber-950/75 p-3 text-xs shadow-md"
+                      >
+                        <div className="mb-1 font-semibold text-amber-200">
+                          {ap.approval_type === "plan"
+                            ? "Approve Plan?"
+                            : `Approve ${ap.payload.tool_name} (${ap.payload.permission})?`}
+                        </div>
+                        {ap.payload.arguments ? (
+                          <pre className="mb-2 max-h-28 overflow-auto rounded-lg bg-black/70 p-2 font-mono text-[11px] text-zinc-300">
+                            {JSON.stringify(ap.payload.arguments, null, 2)}
+                          </pre>
+                        ) : null}
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              api.decideApproval(
+                                activeSession.id,
+                                ap.id,
+                                "approved",
+                              )
+                            }
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Approve
+                          </Button>
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            onClick={() =>
+                              api.decideApproval(
+                                activeSession.id,
+                                ap.id,
+                                "rejected",
+                              )
+                            }
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            Reject
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                    <div ref={chatEndRef} />
+                  </div>
+
+                  {showJumpToBottom && (
+                    <div className="pointer-events-none absolute bottom-16 left-0 right-0 flex justify-center">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="pointer-events-auto h-7 rounded-full border border-zinc-700 bg-zinc-900/95 px-3 text-[11px] shadow-lg"
+                        onClick={() => {
+                          stickToBottomRef.current = true;
+                          setShowJumpToBottom(false);
+                          scrollToBottom("smooth");
+                        }}
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                        Latest
+                      </Button>
                     </div>
                   )}
 
-                  {pendingApprovals.map((ap) => (
-                    <div
-                      key={ap.id}
-                      className="pointer-events-auto max-w-2xl rounded-2xl border border-amber-700/70 bg-amber-950/70 p-3.5 text-xs shadow-xl backdrop-blur-md"
+                  <form
+                    onSubmit={handleSend}
+                    className="flex gap-2 border-t border-zinc-800/80 bg-zinc-950/90 p-2.5"
+                  >
+                    <Button
+                      type="button"
+                      variant={voice.active ? "default" : "outline"}
+                      size="icon"
+                      onClick={voice.toggle}
+                      title={
+                        voice.active ? "Stop Voice Mode" : "Start Voice Mode"
+                      }
                     >
-                      <div className="mb-1 font-semibold text-amber-200">
-                        {ap.approval_type === "plan"
-                          ? "Approve Plan?"
-                          : `Approve ${ap.payload.tool_name} (${ap.payload.permission})?`}
-                      </div>
-                      {ap.payload.arguments ? (
-                        <pre className="mb-2.5 max-h-32 overflow-auto rounded-lg bg-black/70 p-2 font-mono text-[11px] text-zinc-300">
-                          {JSON.stringify(ap.payload.arguments, null, 2)}
-                        </pre>
-                      ) : null}
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() =>
-                            api.decideApproval(
-                              activeSession.id,
-                              ap.id,
-                              "approved",
-                            )
-                          }
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                          Approve
-                        </Button>
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          onClick={() =>
-                            api.decideApproval(
-                              activeSession.id,
-                              ap.id,
-                              "rejected",
-                            )
-                          }
-                        >
-                          <X className="h-3.5 w-3.5" />
-                          Reject
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                  <div ref={chatEndRef} />
-                </div>
-              )}
-            </div>
-
-            {showJumpToBottom && showChatOverlay && (
-              <div className="pointer-events-none relative z-10 flex justify-center pb-2">
+                      {voice.active ? (
+                        <Mic className="h-4 w-4 animate-pulse" />
+                      ) : (
+                        <MicOff className="h-4 w-4" />
+                      )}
+                    </Button>
+                    <Input
+                      value={promptInput}
+                      onChange={(e) => setPromptInput(e.target.value)}
+                      placeholder={
+                        voice.active
+                          ? "Listening — speak or type..."
+                          : keys.length === 0
+                            ? "Add API key in Settings first..."
+                            : "Ask or give a coding task..."
+                      }
+                      disabled={isRunning}
+                    />
+                    <Button
+                      type="submit"
+                      size="icon"
+                      disabled={isRunning || !promptInput.trim()}
+                      title="Send"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </Button>
+                  </form>
+                </section>
+              ) : (
                 <Button
                   type="button"
                   size="sm"
                   variant="secondary"
-                  className="pointer-events-auto h-7 rounded-full border border-zinc-700 bg-zinc-900/90 px-3 text-[11px] shadow-lg backdrop-blur-md"
-                  onClick={() => {
-                    stickToBottomRef.current = true;
-                    setShowJumpToBottom(false);
-                    scrollToBottom("smooth");
-                  }}
+                  className="pointer-events-auto rounded-full border border-zinc-700 bg-zinc-950/85 px-3.5 text-xs shadow-lg backdrop-blur-md"
+                  onClick={() => setShowChatOverlay(true)}
                 >
-                  <ArrowDown className="h-3 w-3" />
-                  Latest
+                  <Eye className="h-3.5 w-3.5" />
+                  Show Chat
                 </Button>
-              </div>
-            )}
-
-            <form
-              onSubmit={handleSend}
-              className="relative z-10 flex gap-2 border-t border-zinc-800/80 bg-zinc-950/85 p-3 backdrop-blur-md"
-            >
-              <Button
-                type="button"
-                variant={voice.active ? "default" : "outline"}
-                size="icon"
-                onClick={voice.toggle}
-                title={voice.active ? "Stop Voice Mode" : "Start Voice Mode"}
-              >
-                {voice.active ? (
-                  <Mic className="h-4 w-4 animate-pulse" />
-                ) : (
-                  <MicOff className="h-4 w-4" />
-                )}
-              </Button>
-              <Input
-                value={promptInput}
-                onChange={(e) => setPromptInput(e.target.value)}
-                placeholder={
-                  voice.active
-                    ? "Voice mode active — speak your task (or type)..."
-                    : keys.length === 0
-                      ? "Add an API key in Settings first, then describe your coding task..."
-                      : "Describe a coding task for the agent..."
-                }
-                disabled={isRunning}
-              />
-              <Button type="submit" disabled={isRunning || !promptInput.trim()}>
-                <Send className="h-3.5 w-3.5" />
-                Send
-              </Button>
-            </form>
+              )}
+            </div>
           </>
         ) : (
           <div className="pointer-events-none relative z-10 flex flex-1 flex-col items-center justify-end gap-3 p-10 text-center">

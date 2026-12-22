@@ -28,7 +28,7 @@ export function WorkspacePanel({
   );
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-zinc-800 bg-zinc-950/95 lg:w-88">
+    <aside className="flex h-full w-full flex-col border-l border-zinc-800 bg-zinc-950/95 lg:w-72 xl:w-80">
       <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
         <div className="flex gap-1">
           <Button

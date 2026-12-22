@@ -1249,6 +1249,7 @@ export interface ParticleAgentProps {
   level?: number;
   followCursor?: boolean;
   className?: string;
+  slotContainerClassName?: string;
 }
 
 export function ParticleAgent({
@@ -1256,6 +1257,7 @@ export function ParticleAgent({
   level,
   followCursor = true,
   className,
+  slotContainerClassName,
 }: ParticleAgentProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const slot = useRef<HTMLDivElement>(null);
@@ -1344,7 +1346,9 @@ export function ParticleAgent({
           aria-hidden
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
-        <div className="absolute inset-0 grid place-items-center">
+        <div
+          className={`absolute inset-0 grid place-items-center ${slotContainerClassName ?? ""}`}
+        >
           <div ref={slot} className="h-[80%] w-full" />
         </div>
       </div>
