@@ -49,6 +49,12 @@ export interface Session {
   updated_at: string;
 }
 
+export interface StoredToolCallRef {
+  id: string;
+  name: string;
+  arguments: unknown;
+}
+
 export interface StoredMessage {
   id: string;
   session_id: string;
@@ -56,6 +62,7 @@ export interface StoredMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
   reasoning_content?: string;
+  tool_calls?: StoredToolCallRef[];
   tool_call_id?: string;
   created_at: string;
 }

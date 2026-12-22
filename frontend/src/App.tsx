@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
   Bot,
+  Brain,
   Check,
   Eye,
   EyeOff,
@@ -13,6 +15,7 @@ import {
   Plus,
   Send,
   ShieldCheck,
+  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -26,6 +29,7 @@ import {
   ParticleAgent,
   type ParticleAgentState,
 } from "@/components/ui/particle-agent";
+import { MarkdownMessage } from "@/components/chat/MarkdownMessage";
 import { ToolCallCard } from "@/components/chat/ToolCallCard";
 import { WorkspacePanel } from "@/components/workspace/WorkspacePanel";
 import { ApiKeyModal } from "@/components/session/ApiKeyModal";
@@ -43,6 +47,17 @@ import type {
   WorkspaceFileNode,
 } from "@/lib/types";
 
+function formatTokens(n: number): string {
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
+const STARTER_PROMPTS = [
+  "Inspect the workspace files and summarize what's here",
+  "Build a Python CLI app with unit tests and run it in the sandbox",
+  "Create an HTML/JS interactive calculator and inspect it",
+];
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -57,6 +72,7 @@ export default function App() {
   const [tierFilter, setTierFilter] = useState<"all" | "free" | "paid">("all");
   const [showWorkspacePanel, setShowWorkspacePanel] = useState(true);
   const [showChatOverlay, setShowChatOverlay] = useState(true);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState<string | null>(() =>
@@ -85,7 +101,14 @@ export default function App() {
   const [fileContent, setFileContent] = useState("");
   const [diffText, setDiffText] = useState("");
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const speakRef = useRef<(text: string) => void>(() => {});
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    chatEndRef.current?.scrollIntoView({ behavior });
+  }, []);
 
   const refreshMeta = useCallback(async () => {
     const [reg, sessRes, keysRes] = await Promise.all([
@@ -149,6 +172,7 @@ export default function App() {
       return;
     }
     localStorage.setItem("activeSessionId", activeId);
+    stickToBottomRef.current = true;
     loadSessionDetail(activeId).catch((err) =>
       setErrorBanner(
         err instanceof Error ? err.message : "Failed to load session",
@@ -199,7 +223,7 @@ export default function App() {
     });
 
     onEvent("message.completed", () => {
-      loadSessionDetail(activeId).catch(() => {});
+      // Keep streamed text visible cleanly until final done/refresh or next step.
     });
 
     onEvent("tool.call_started", (d) => {
@@ -303,7 +327,7 @@ export default function App() {
             .reverse()
             .find((m) => m.role === "assistant" && m.content.trim());
           if (lastAssistant) {
-            voice.speak(lastAssistant.content);
+            speakRef.current(lastAssistant.content);
           }
         })
         .catch(() => {});
@@ -311,11 +335,13 @@ export default function App() {
     });
 
     return () => es.close();
-  }, [user, activeId, loadSessionDetail, loadWorkspace, refreshMeta]);
+  }, [user, activeId, loadWorkspace, refreshMeta]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streamText, toolCalls, approvals]);
+    if (stickToBottomRef.current) {
+      scrollToBottom("smooth");
+    }
+  }, [messages, streamText, toolCalls, approvals, scrollToBottom]);
 
   const activeModelSpec = useMemo(() => {
     if (!registry || !activeSession) return null;
@@ -342,6 +368,48 @@ export default function App() {
       ),
     [registry],
   );
+
+  // Build chronological timeline: attach persisted tool_calls to the assistant message that requested them.
+  const timeline = useMemo(() => {
+    const byCallId = new Map<string, ToolCallItem>();
+    for (const tc of toolCalls) {
+      byCallId.set(tc.call_id, tc);
+    }
+    const matchedCallIds = new Set<string>();
+
+    const entries = messages
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .map((m) => {
+        const attached: ToolCallItem[] = [];
+        for (const ref of m.tool_calls ?? []) {
+          matchedCallIds.add(ref.id);
+          const found = byCallId.get(ref.id);
+          if (found) {
+            attached.push(found);
+          } else {
+            attached.push({
+              id: ref.id,
+              call_id: ref.id,
+              tool_name: ref.name,
+              arguments: ref.arguments,
+              permission_level: "tool",
+              status: "completed",
+            });
+          }
+        }
+        return { msg: m, tools: attached };
+      })
+      .filter(
+        ({ msg, tools }) =>
+          msg.role === "user" ||
+          msg.content.trim() !== "" ||
+          (msg.reasoning_content?.trim() ?? "") !== "" ||
+          tools.length > 0,
+      );
+
+    const liveTools = toolCalls.filter((tc) => !matchedCallIds.has(tc.call_id));
+    return { entries, liveTools };
+  }, [messages, toolCalls]);
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -425,6 +493,7 @@ export default function App() {
       if (!activeSession || !text) return;
       setErrorBanner(null);
       setShowChatOverlay(true);
+      stickToBottomRef.current = true;
       setPromptInput("");
       setMessages((prev) => [
         ...prev,
@@ -470,6 +539,7 @@ export default function App() {
     },
     onError: (msg) => setErrorBanner(msg),
   });
+  speakRef.current = voice.speak;
 
   const derivedParticleState: ParticleAgentState = voice.active
     ? "listening"
@@ -535,17 +605,12 @@ export default function App() {
   }
 
   const pendingApprovals = approvals.filter((a) => a.decision === "pending");
-  const visibleMessages = messages.filter(
-    (m) =>
-      m.role === "user" ||
-      (m.role === "assistant" && (m.content || m.reasoning_content)),
-  );
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-black text-zinc-100">
       {/* Left Sidebar: Sessions */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950/95">
-        <div className="flex items-center justify-between border-b border-zinc-800 p-3">
+      <aside className="flex w-60 shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-950/95">
+        <div className="flex items-center justify-between border-b border-zinc-800/80 p-3">
           <div className="flex items-center gap-2 text-xs font-semibold">
             <Bot className="h-4 w-4 text-zinc-200" />
             <span>Agent Harness</span>
@@ -567,7 +632,7 @@ export default function App() {
                 key={s.id}
                 className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-colors ${
                   activeId === s.id
-                    ? "bg-zinc-800 text-white"
+                    ? "bg-zinc-800/90 text-white"
                     : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
                 }`}
               >
@@ -594,7 +659,7 @@ export default function App() {
           )}
         </div>
 
-        <div className="space-y-2 border-t border-zinc-800 p-3 text-xs">
+        <div className="space-y-2 border-t border-zinc-800/80 p-3 text-xs">
           <div className="truncate text-[11px] text-zinc-500">{user.email}</div>
           <div className="flex gap-2">
             <Button
@@ -618,7 +683,7 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Screen: Full-screen ParticleAgent stage + floating controls & chat */}
+      {/* Main Screen: Full-screen ParticleAgent stage + chronological chat */}
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-black">
         <ParticleAgent
           state={activeSession ? derivedParticleState : "idle"}
@@ -627,20 +692,19 @@ export default function App() {
 
         {activeSession ? (
           <>
-            <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/75 px-4 py-2.5 backdrop-blur-md">
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Separate Free / Paid Model Tier Selector */}
+            <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/70 bg-zinc-950/75 px-3 py-2 backdrop-blur-md">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <div
                   role="group"
                   aria-label="Model tier"
-                  className="flex h-8 items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]"
+                  className="flex h-7 items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]"
                 >
                   {(["all", "free", "paid"] as const).map((tier) => (
                     <button
                       key={tier}
                       type="button"
                       onClick={() => handleTierSwitch(tier)}
-                      className={`rounded-md px-2 py-1 capitalize transition-colors ${
+                      className={`rounded-md px-2 py-0.5 capitalize transition-colors ${
                         tierFilter === tier
                           ? "bg-zinc-100 font-medium text-zinc-950"
                           : "text-zinc-400 hover:text-zinc-100"
@@ -658,7 +722,7 @@ export default function App() {
                     const [provider, model_id] = e.target.value.split("::");
                     updateSettings({ provider, model_id, reasoning_effort: "" });
                   }}
-                  className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs text-zinc-100"
+                  className="h-7 max-w-[230px] rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-xs text-zinc-100"
                 >
                   {(tierFilter === "all" || tierFilter === "free") &&
                     (freeModels.length > 0 ? (
@@ -674,7 +738,7 @@ export default function App() {
                       </optgroup>
                     ) : (
                       <option value="" disabled>
-                        No free models loaded (restart backend)
+                        No free models loaded
                       </option>
                     ))}
                   {(tierFilter === "all" || tierFilter === "paid") &&
@@ -700,7 +764,7 @@ export default function App() {
                       mode: e.target.value as Session["mode"],
                     })
                   }
-                  className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs capitalize text-zinc-100"
+                  className="h-7 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-xs capitalize text-zinc-100"
                 >
                   {registry?.modes.map((m) => (
                     <option key={m.name} value={m.name}>
@@ -716,7 +780,7 @@ export default function App() {
                     onChange={(e) =>
                       updateSettings({ reasoning_effort: e.target.value })
                     }
-                    className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs text-zinc-100"
+                    className="h-7 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-xs text-zinc-100"
                   >
                     {(
                       activeModelSpec.reasoning_efforts ?? [
@@ -733,7 +797,7 @@ export default function App() {
                 )}
 
                 {activeSession.mode === "action" && (
-                  <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300">
+                  <label className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-[11px] text-zinc-300">
                     <input
                       type="checkbox"
                       checked={activeSession.auto_approve}
@@ -748,11 +812,12 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+              <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
                 <Button
                   type="button"
                   variant={voice.active ? "default" : "outline"}
                   size="sm"
+                  className="h-7"
                   onClick={voice.toggle}
                   title={
                     voice.active
@@ -777,6 +842,7 @@ export default function App() {
                     type="button"
                     variant={voice.speakReplies ? "secondary" : "ghost"}
                     size="icon"
+                    className="h-7 w-7"
                     onClick={() => voice.setSpeakReplies((v) => !v)}
                     title={
                       voice.speakReplies
@@ -791,18 +857,17 @@ export default function App() {
                     )}
                   </Button>
                 )}
-                <Badge variant="outline" className="capitalize">
+                <Badge variant="outline" className="h-7 capitalize">
                   {derivedParticleState}
                 </Badge>
-                <Badge variant="outline">
-                  {usage.total_tokens.toLocaleString()} tok
+                <Badge variant="outline" className="h-7">
+                  {formatTokens(usage.total_tokens)} tok
+                  {usage.context_pct ? ` · ${usage.context_pct}%` : ""}
                 </Badge>
-                {usage.context_pct ? (
-                  <Badge variant="outline">{usage.context_pct}% ctx</Badge>
-                ) : null}
                 <Button
                   variant="ghost"
                   size="icon"
+                  className="h-7 w-7"
                   onClick={() => setShowChatOverlay((v) => !v)}
                   title={showChatOverlay ? "Hide chat overlay" : "Show chat overlay"}
                 >
@@ -815,6 +880,7 @@ export default function App() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  className="h-7 w-7"
                   onClick={() => setShowWorkspacePanel((v) => !v)}
                   title={
                     showWorkspacePanel
@@ -832,6 +898,7 @@ export default function App() {
                   <Button
                     variant="destructive"
                     size="sm"
+                    className="h-7"
                     onClick={() => api.stopRun(activeSession.id)}
                   >
                     <Square className="h-3 w-3 fill-current" />
@@ -842,7 +909,7 @@ export default function App() {
             </header>
 
             {errorBanner && (
-              <div className="relative z-10 flex items-center justify-between border-b border-red-900/60 bg-red-950/70 px-4 py-2 text-xs text-red-200 backdrop-blur-md">
+              <div className="relative z-10 flex items-center justify-between border-b border-red-900/60 bg-red-950/75 px-4 py-2 text-xs text-red-200 backdrop-blur-md">
                 <span>{errorBanner}</span>
                 <button
                   type="button"
@@ -854,64 +921,119 @@ export default function App() {
               </div>
             )}
 
-            {/* Pointer-events-none lets mouse hover reach ParticleAgent across open space */}
-            <div className="pointer-events-none relative z-10 min-h-0 flex-1 overflow-y-auto p-4">
+            {/* Chat stream */}
+            <div
+              ref={scrollContainerRef}
+              onScroll={() => {
+                const el = scrollContainerRef.current;
+                if (!el) return;
+                const nearBottom =
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+                stickToBottomRef.current = nearBottom;
+                setShowJumpToBottom(!nearBottom && timeline.entries.length > 0);
+              }}
+              className="pointer-events-none relative z-10 min-h-0 flex-1 overflow-y-auto px-4 py-5"
+            >
               {showChatOverlay && (
                 <div className="mx-auto flex max-w-3xl flex-col gap-3">
-                  {visibleMessages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`pointer-events-auto rounded-2xl px-4 py-3 text-xs leading-relaxed backdrop-blur-md ${
-                        m.role === "user"
-                          ? "ml-auto max-w-2xl border border-zinc-700/80 bg-zinc-800/80 text-zinc-100"
-                          : "max-w-3xl border border-zinc-800/90 bg-zinc-950/80 text-zinc-200"
-                      }`}
-                    >
-                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                        {m.role}
-                      </div>
-                      {m.reasoning_content && (
-                        <details className="mb-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-2">
-                          <summary className="cursor-pointer text-[11px] text-zinc-400">
-                            Reasoning
-                          </summary>
-                          <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-zinc-400">
-                            {m.reasoning_content}
-                          </pre>
-                        </details>
-                      )}
-                      <div className="whitespace-pre-wrap">{m.content}</div>
+                  {timeline.entries.length === 0 && !streamText && !isRunning && (
+                    <div className="mt-40 flex flex-wrap justify-center gap-2">
+                      {STARTER_PROMPTS.map((sample) => (
+                        <button
+                          key={sample}
+                          type="button"
+                          onClick={() => void sendPromptText(sample)}
+                          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-zinc-800/90 bg-zinc-950/80 px-3 py-1.5 text-[11px] text-zinc-300 backdrop-blur-md transition-colors hover:border-zinc-600 hover:text-white"
+                        >
+                          <Sparkles className="h-3 w-3 text-zinc-400" />
+                          {sample}
+                        </button>
+                      ))}
                     </div>
-                  ))}
+                  )}
 
-                  {toolCalls.length > 0 && (
-                    <div className="pointer-events-auto max-w-3xl space-y-2">
-                      {toolCalls.map((tc) => (
+                  {timeline.entries.map(({ msg, tools }) => {
+                    if (msg.role === "user") {
+                      return (
+                        <div
+                          key={msg.id}
+                          className="pointer-events-auto ml-auto max-w-xl rounded-2xl border border-zinc-700/80 bg-zinc-800/90 px-4 py-2.5 text-[13px] leading-relaxed text-zinc-100 shadow-lg backdrop-blur-md"
+                        >
+                          <div className="whitespace-pre-wrap">{msg.content}</div>
+                        </div>
+                      );
+                    }
+
+                    const hasText = msg.content.trim() !== "";
+                    const hasReasoning = (msg.reasoning_content?.trim() ?? "") !== "";
+
+                    return (
+                      <div key={msg.id} className="flex flex-col gap-2">
+                        {hasText ? (
+                          <div className="pointer-events-auto max-w-3xl rounded-2xl border border-zinc-800/90 bg-zinc-950/88 px-4 py-3 shadow-xl backdrop-blur-md">
+                            {hasReasoning && (
+                              <details className="mb-2.5 rounded-xl border border-zinc-800/80 bg-black/50 px-3 py-1.5">
+                                <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
+                                  <Brain className="h-3 w-3" />
+                                  Thinking
+                                </summary>
+                                <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-400">
+                                  {msg.reasoning_content}
+                                </pre>
+                              </details>
+                            )}
+                            <MarkdownMessage content={msg.content} />
+                          </div>
+                        ) : hasReasoning ? (
+                          <details className="pointer-events-auto max-w-2xl rounded-xl border border-zinc-800/80 bg-zinc-950/75 px-3 py-1.5 backdrop-blur-md">
+                            <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
+                              <Brain className="h-3 w-3" />
+                              Thinking step
+                            </summary>
+                            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-400">
+                              {msg.reasoning_content}
+                            </pre>
+                          </details>
+                        ) : null}
+
+                        {tools.length > 0 && (
+                          <div className="pointer-events-auto max-w-3xl space-y-1.5">
+                            {tools.map((tc) => (
+                              <ToolCallCard key={tc.call_id + tc.id} item={tc} />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {timeline.liveTools.length > 0 && (
+                    <div className="pointer-events-auto max-w-3xl space-y-1.5">
+                      {timeline.liveTools.map((tc) => (
                         <ToolCallCard key={tc.call_id + tc.id} item={tc} />
                       ))}
                     </div>
                   )}
 
                   {(streamReasoning || streamText) && (
-                    <div className="pointer-events-auto max-w-3xl rounded-2xl border border-zinc-700/90 bg-zinc-950/85 px-4 py-3 text-xs leading-relaxed backdrop-blur-md">
-                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
-                        assistant (streaming)
+                    <div className="pointer-events-auto max-w-3xl rounded-2xl border border-zinc-700/90 bg-zinc-950/90 px-4 py-3 shadow-xl backdrop-blur-md">
+                      <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                        streaming
                       </div>
                       {streamReasoning && (
-                        <pre className="mb-2 whitespace-pre-wrap rounded-lg bg-zinc-950/80 p-2 font-mono text-[11px] text-zinc-400">
+                        <pre className="mb-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-xl bg-black/60 p-2.5 font-mono text-[11px] text-zinc-400">
                           {streamReasoning}
                         </pre>
                       )}
-                      <div className="whitespace-pre-wrap text-zinc-100">
-                        {streamText}
-                      </div>
+                      {streamText && <MarkdownMessage content={streamText} />}
                     </div>
                   )}
 
                   {pendingApprovals.map((ap) => (
                     <div
                       key={ap.id}
-                      className="pointer-events-auto max-w-2xl rounded-2xl border border-amber-700/70 bg-amber-950/60 p-3 text-xs backdrop-blur-md"
+                      className="pointer-events-auto max-w-2xl rounded-2xl border border-amber-700/70 bg-amber-950/70 p-3.5 text-xs shadow-xl backdrop-blur-md"
                     >
                       <div className="mb-1 font-semibold text-amber-200">
                         {ap.approval_type === "plan"
@@ -919,7 +1041,7 @@ export default function App() {
                           : `Approve ${ap.payload.tool_name} (${ap.payload.permission})?`}
                       </div>
                       {ap.payload.arguments ? (
-                        <pre className="mb-2 max-h-32 overflow-auto rounded-lg bg-zinc-950/90 p-2 font-mono text-[11px] text-zinc-300">
+                        <pre className="mb-2.5 max-h-32 overflow-auto rounded-lg bg-black/70 p-2 font-mono text-[11px] text-zinc-300">
                           {JSON.stringify(ap.payload.arguments, null, 2)}
                         </pre>
                       ) : null}
@@ -959,9 +1081,28 @@ export default function App() {
               )}
             </div>
 
+            {showJumpToBottom && showChatOverlay && (
+              <div className="pointer-events-none relative z-10 flex justify-center pb-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="pointer-events-auto h-7 rounded-full border border-zinc-700 bg-zinc-900/90 px-3 text-[11px] shadow-lg backdrop-blur-md"
+                  onClick={() => {
+                    stickToBottomRef.current = true;
+                    setShowJumpToBottom(false);
+                    scrollToBottom("smooth");
+                  }}
+                >
+                  <ArrowDown className="h-3 w-3" />
+                  Latest
+                </Button>
+              </div>
+            )}
+
             <form
               onSubmit={handleSend}
-              className="relative z-10 flex gap-2 border-t border-zinc-800/80 bg-zinc-950/80 p-3 backdrop-blur-md"
+              className="relative z-10 flex gap-2 border-t border-zinc-800/80 bg-zinc-950/85 p-3 backdrop-blur-md"
             >
               <Button
                 type="button"

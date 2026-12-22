@@ -6,6 +6,10 @@ RUN apk add --no-cache \
     git \
     ripgrep \
     python3 \
+    py3-pip \
+    python3-tkinter \
+    tk \
+    xvfb-run \
     nodejs \
     npm \
     go

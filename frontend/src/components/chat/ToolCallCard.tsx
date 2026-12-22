@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Terminal, FileText, Pencil, Search, FolderOpen } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  FolderOpen,
+  Loader2,
+  Pencil,
+  Search,
+  Terminal,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { ToolCallItem } from "@/lib/types";
 
@@ -19,57 +28,93 @@ function iconForTool(name: string) {
   }
 }
 
-function statusVariant(status: string): "default" | "success" | "warning" | "destructive" {
+function statusVariant(
+  status: string,
+): "default" | "success" | "warning" | "destructive" {
   if (status === "completed" || status === "approved") return "success";
   if (status === "failed" || status === "rejected") return "destructive";
   if (status === "running" || status === "pending") return "warning";
   return "default";
 }
 
+function argSummary(name: string, rawArgs: unknown): string {
+  let obj: Record<string, unknown> | null = null;
+  if (typeof rawArgs === "string") {
+    try {
+      obj = JSON.parse(rawArgs) as Record<string, unknown>;
+    } catch {
+      return "";
+    }
+  } else if (rawArgs && typeof rawArgs === "object") {
+    obj = rawArgs as Record<string, unknown>;
+  }
+  if (!obj) return "";
+  if (name === "run_command" && typeof obj.command === "string") {
+    return obj.command;
+  }
+  if (typeof obj.path === "string" && obj.path) return obj.path;
+  if (typeof obj.query === "string" && obj.query) return obj.query;
+  return "";
+}
+
 export function ToolCallCard({ item }: { item: ToolCallItem }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(item.status === "failed");
   const Icon = iconForTool(item.tool_name);
+  const summary = argSummary(item.tool_name, item.arguments);
   const argsText =
     typeof item.arguments === "string"
       ? item.arguments
       : JSON.stringify(item.arguments ?? {}, null, 2);
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 text-xs">
+    <div className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/85 text-xs backdrop-blur-md">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-zinc-800/40"
+        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors hover:bg-zinc-900/80"
       >
         <div className="flex min-w-0 items-center gap-2">
           {open ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
           )}
-          <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
-          <span className="truncate font-mono font-medium text-zinc-100">
+          {item.status === "running" ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-400" />
+          ) : (
+            <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          )}
+          <span className="shrink-0 font-mono font-medium text-zinc-200">
             {item.tool_name}
           </span>
+          {summary && (
+            <span className="truncate font-mono text-[11px] text-zinc-500">
+              {summary}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
           <Badge variant="outline" className="text-[10px]">
             {item.permission_level}
           </Badge>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
           {item.duration_ms ? (
-            <span className="text-[11px] text-zinc-500">{item.duration_ms}ms</span>
+            <span className="text-[10px] text-zinc-500">
+              {item.duration_ms}ms
+            </span>
           ) : null}
-          <Badge variant={statusVariant(item.status)}>{item.status}</Badge>
+          <Badge variant={statusVariant(item.status)} className="text-[10px]">
+            {item.status}
+          </Badge>
         </div>
       </button>
 
       {open && (
-        <div className="space-y-2 border-t border-zinc-800 px-3 py-2.5">
+        <div className="space-y-2 border-t border-zinc-800/80 px-3 py-2.5">
           <div>
             <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
               Arguments
             </div>
-            <pre className="max-h-36 overflow-auto rounded-lg bg-zinc-950 p-2 font-mono text-[11px] text-zinc-300">
+            <pre className="max-h-36 overflow-auto rounded-lg bg-black/70 p-2 font-mono text-[11px] text-zinc-300">
               {argsText}
             </pre>
           </div>
@@ -81,7 +126,7 @@ export function ToolCallCard({ item }: { item: ToolCallItem }) {
                   <span className="text-amber-400">truncated</span>
                 )}
               </div>
-              <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-950 p-2 font-mono text-[11px] text-zinc-300">
+              <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-black/70 p-2 font-mono text-[11px] text-zinc-300">
                 {item.output}
               </pre>
             </div>
