@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileCode2,
   Folder,
@@ -35,10 +35,13 @@ export function WorkspacePanel({
   onRefresh,
 }: WorkspacePanelProps) {
   const [tab, setTab] = useState<"files" | "diff" | "preview">("files");
+  const [selectedHtml, setSelectedHtml] = useState("");
   const [selectedPy, setSelectedPy] = useState("");
   const [capturing, setCapturing] = useState(false);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
+  const prevSessionRef = useRef<string | null>(null);
+  const prevHtmlModsRef = useRef<Map<string, number>>(new Map());
 
   const visibleFiles = useMemo(
     () =>
@@ -52,13 +55,19 @@ export function WorkspacePanel({
     [files],
   );
 
-  const htmlFile = useMemo(() => {
-    const index = files.find(
-      (f) => !f.is_dir && f.path.toLowerCase() === "index.html",
-    );
-    if (index) return index.path;
-    return files.find((f) => !f.is_dir && f.path.endsWith(".html"))?.path ?? null;
-  }, [files]);
+  const htmlFiles = useMemo(
+    () =>
+      files
+        .filter((f) => !f.is_dir && /\.html?$/i.test(f.path))
+        .sort((a, b) => {
+          const diff = (b.mod_time ?? 0) - (a.mod_time ?? 0);
+          if (diff !== 0) return diff;
+          if (a.path.toLowerCase() === "index.html") return -1;
+          if (b.path.toLowerCase() === "index.html") return 1;
+          return a.path.localeCompare(b.path);
+        }),
+    [files],
+  );
 
   const pyFiles = useMemo(
     () =>
@@ -81,6 +90,51 @@ export function WorkspacePanel({
 
   const selectedIsImage =
     selectedPath !== null && /\.(png|jpe?g|webp|gif|svg)$/i.test(selectedPath);
+
+  useEffect(() => {
+    if (prevSessionRef.current !== sessionId) {
+      prevSessionRef.current = sessionId;
+      prevHtmlModsRef.current = new Map(
+        htmlFiles.map((f) => [f.path, f.mod_time ?? 0]),
+      );
+      setSelectedHtml(htmlFiles[0]?.path ?? "");
+      setPreviewNonce(Date.now());
+      return;
+    }
+
+    if (htmlFiles.length === 0) {
+      prevHtmlModsRef.current = new Map();
+      setSelectedHtml("");
+      return;
+    }
+
+    const prevMap = prevHtmlModsRef.current;
+    // Prefer any HTML file that was just created or updated since the last refresh.
+    const updated = htmlFiles.find((f) => {
+      const prevMod = prevMap.get(f.path);
+      return prevMod === undefined || (f.mod_time ?? 0) > prevMod;
+    });
+
+    prevHtmlModsRef.current = new Map(
+      htmlFiles.map((f) => [f.path, f.mod_time ?? 0]),
+    );
+
+    if (updated) {
+      setSelectedHtml(updated.path);
+      setPreviewNonce(Date.now());
+      return;
+    }
+
+    if (!selectedHtml || !htmlFiles.some((f) => f.path === selectedHtml)) {
+      setSelectedHtml(htmlFiles[0].path);
+    }
+  }, [sessionId, htmlFiles, selectedHtml]);
+
+  useEffect(() => {
+    if (selectedPath && /\.html?$/i.test(selectedPath)) {
+      setSelectedHtml(selectedPath);
+    }
+  }, [selectedPath]);
 
   useEffect(() => {
     if (pyFiles.length === 0) {
@@ -219,8 +273,24 @@ export function WorkspacePanel({
           <div className="min-h-0 flex-1 overflow-auto p-3">
             {selectedPath ? (
               <>
-                <div className="mb-2 font-mono text-[11px] text-zinc-400">
-                  {selectedPath}
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="truncate font-mono text-[11px] text-zinc-400">
+                    {selectedPath}
+                  </div>
+                  {/\.html?$/i.test(selectedPath) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedHtml(selectedPath);
+                        setPreviewNonce(Date.now());
+                        setTab("preview");
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-200 hover:bg-zinc-800"
+                    >
+                      <MonitorPlay className="h-3 w-3" />
+                      Preview
+                    </button>
+                  )}
                 </div>
                 {selectedIsImage && sessionId ? (
                   <img
@@ -255,16 +325,35 @@ export function WorkspacePanel({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
-          {sessionId && htmlFile && (
+          {sessionId && selectedHtml && (
             <div className="flex min-h-[280px] flex-1 flex-col overflow-hidden rounded-xl border border-zinc-800 bg-white">
-              <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-400">
-                <span className="font-mono">{htmlFile}</span>
-                <span>sandboxed iframe</span>
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-400">
+                {htmlFiles.length > 1 ? (
+                  <select
+                    aria-label="HTML preview file"
+                    value={selectedHtml}
+                    onChange={(e) => {
+                      setSelectedHtml(e.target.value);
+                      setPreviewNonce(Date.now());
+                    }}
+                    className="h-6 min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-950 px-1.5 font-mono text-[11px] text-zinc-200"
+                  >
+                    {htmlFiles.map((f) => (
+                      <option key={f.path} value={f.path}>
+                        {f.path}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="truncate font-mono">{selectedHtml}</span>
+                )}
+                <span className="shrink-0">sandboxed iframe</span>
               </div>
               <iframe
+                key={`${sessionId}:${selectedHtml}:${previewNonce}`}
                 title="Workspace HTML Preview"
                 sandbox="allow-scripts"
-                src={`/api/sessions/${sessionId}/preview/file/${htmlFile}?t=${previewNonce}`}
+                src={`/api/sessions/${sessionId}/preview/file/${selectedHtml}?t=${previewNonce}`}
                 className="min-h-[240px] w-full flex-1 bg-white"
               />
             </div>
@@ -325,7 +414,7 @@ export function WorkspacePanel({
               </div>
             ))}
 
-          {!htmlFile && pyFiles.length === 0 && imageFiles.length === 0 && (
+          {!selectedHtml && pyFiles.length === 0 && imageFiles.length === 0 && (
             <div className="text-xs text-zinc-500">
               Create an <code className="text-zinc-300">index.html</code> web app or a Python Tkinter GUI script to preview it here.
             </div>

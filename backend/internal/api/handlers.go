@@ -584,9 +584,10 @@ func (s *Server) listWorkspaceFiles(c *gin.Context) {
 		return
 	}
 	type fileNode struct {
-		Path  string `json:"path"`
-		IsDir bool   `json:"is_dir"`
-		Size  int64  `json:"size"`
+		Path    string `json:"path"`
+		IsDir   bool   `json:"is_dir"`
+		Size    int64  `json:"size"`
+		ModTime int64  `json:"mod_time,omitempty"`
 	}
 	nodes := make([]fileNode, 0)
 	_ = filepath.WalkDir(sess.WorkspacePath, func(p string, d fs.DirEntry, walkErr error) error {
@@ -598,13 +599,16 @@ func (s *Server) listWorkspaceFiles(c *gin.Context) {
 		}
 		rel, _ := filepath.Rel(sess.WorkspacePath, p)
 		var size int64
+		var modTime int64
 		if info, iErr := d.Info(); iErr == nil && !d.IsDir() {
 			size = info.Size()
+			modTime = info.ModTime().UnixMilli()
 		}
 		nodes = append(nodes, fileNode{
-			Path:  filepath.ToSlash(rel),
-			IsDir: d.IsDir(),
-			Size:  size,
+			Path:    filepath.ToSlash(rel),
+			IsDir:   d.IsDir(),
+			Size:    size,
+			ModTime: modTime,
 		})
 		if len(nodes) >= 500 {
 			return fs.SkipAll

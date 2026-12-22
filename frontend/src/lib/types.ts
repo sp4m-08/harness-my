@@ -106,4 +106,5 @@ export interface WorkspaceFileNode {
   path: string;
   is_dir: boolean;
   size: number;
+  mod_time?: number;
 }
