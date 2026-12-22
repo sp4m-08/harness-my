@@ -226,7 +226,11 @@ func (p *OpenAICompatProvider) buildRequest(req ChatRequest) apiChatRequest {
 		MaxTokens:     req.MaxTokens,
 	}
 	if p.isOpenRouter && len(req.FallbackModels) > 1 {
-		out.Models = req.FallbackModels
+		models := req.FallbackModels
+		if len(models) > 3 {
+			models = models[:3]
+		}
+		out.Models = models
 	}
 
 	if eff := strings.TrimSpace(req.ReasoningEffort); eff != "" {

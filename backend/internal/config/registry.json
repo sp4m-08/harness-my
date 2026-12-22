@@ -12,7 +12,6 @@
       "fallback_models": [
         "google/gemma-4-31b-it:free",
         "z-ai/glm-5.3:free",
-        "nvidia/nemotron-3.5-lightning:free",
         "openrouter/free"
       ]
     },
