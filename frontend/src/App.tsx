@@ -533,6 +533,10 @@ export default function App() {
   const handleSelectFile = async (path: string) => {
     if (!activeSession) return;
     setSelectedPath(path);
+    if (/\.(png|jpe?g|webp|gif|svg)$/i.test(path)) {
+      setFileContent("");
+      return;
+    }
     const res = await api.readFile(activeSession.id, path);
     setFileContent(res.content);
   };

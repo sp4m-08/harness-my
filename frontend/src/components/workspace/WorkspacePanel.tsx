@@ -67,10 +67,19 @@ export function WorkspacePanel({
     [files],
   );
 
-  const hasPreviewPng = useMemo(
-    () => files.some((f) => !f.is_dir && f.path === ".preview.png"),
+  const imageFiles = useMemo(
+    () =>
+      files
+        .filter(
+          (f) =>
+            !f.is_dir && /\.(png|jpe?g|webp|gif|svg)$/i.test(f.path),
+        )
+        .map((f) => f.path),
     [files],
   );
+
+  const selectedIsImage =
+    selectedPath !== null && /\.(png|jpe?g|webp|gif|svg)$/i.test(selectedPath);
 
   useEffect(() => {
     if (pyFiles.length === 0) {
@@ -212,9 +221,17 @@ export function WorkspacePanel({
                 <div className="mb-2 font-mono text-[11px] text-zinc-400">
                   {selectedPath}
                 </div>
-                <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-200">
-                  {fileContent}
-                </pre>
+                {selectedIsImage && sessionId ? (
+                  <img
+                    src={`/api/sessions/${sessionId}/preview/file/${selectedPath}?t=${previewNonce}`}
+                    alt={selectedPath}
+                    className="w-full rounded-lg border border-zinc-800 bg-black object-contain"
+                  />
+                ) : (
+                  <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-200">
+                    {fileContent}
+                  </pre>
+                )}
               </>
             ) : (
               <div className="text-xs text-zinc-500">
@@ -290,20 +307,24 @@ export function WorkspacePanel({
             </div>
           )}
 
-          {sessionId && hasPreviewPng && (
-            <div className="overflow-hidden rounded-xl border border-zinc-800 bg-black">
-              <div className="border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[10px] text-zinc-400">
-                .preview.png
+          {sessionId &&
+            imageFiles.map((imgPath) => (
+              <div
+                key={imgPath}
+                className="overflow-hidden rounded-xl border border-zinc-800 bg-black"
+              >
+                <div className="border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[10px] text-zinc-400">
+                  {imgPath}
+                </div>
+                <img
+                  src={`/api/sessions/${sessionId}/preview/file/${imgPath}?t=${previewNonce}`}
+                  alt={imgPath}
+                  className="w-full object-contain"
+                />
               </div>
-              <img
-                src={`/api/sessions/${sessionId}/preview/file/.preview.png?t=${previewNonce}`}
-                alt="Sandbox GUI Preview"
-                className="w-full object-contain"
-              />
-            </div>
-          )}
+            ))}
 
-          {!htmlFile && pyFiles.length === 0 && !hasPreviewPng && (
+          {!htmlFile && pyFiles.length === 0 && imageFiles.length === 0 && (
             <div className="text-xs text-zinc-500">
               Create an <code className="text-zinc-300">index.html</code> web app or a Python Tkinter GUI script to preview it here.
             </div>
