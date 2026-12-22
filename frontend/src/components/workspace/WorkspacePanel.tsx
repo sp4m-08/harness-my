@@ -35,6 +35,7 @@ interface WorkspacePanelProps {
   diffText: string;
   onSelectFile: (path: string) => void;
   onRefresh: () => void;
+  onClose?: () => void;
 }
 
 interface TreeNode {
@@ -105,6 +106,7 @@ export function WorkspacePanel({
   diffText,
   onSelectFile,
   onRefresh,
+  onClose,
 }: WorkspacePanelProps) {
   const [tab, setTab] = useState<"files" | "diff" | "preview">("files");
   const [drawerExpanded, setDrawerExpanded] = useState(false);
@@ -328,7 +330,9 @@ export function WorkspacePanel({
       aria-hidden={!open}
       className={cn(
         "drawer-panel absolute inset-y-0 right-0 z-30 flex flex-col border-l border-zinc-800/90 bg-zinc-950/92 shadow-2xl backdrop-blur-xl transition-[transform,opacity,width] duration-250 ease-[var(--ease-drawer)]",
-        drawerExpanded ? "w-[min(68vw,960px)]" : "w-72 xl:w-80",
+        drawerExpanded
+          ? "w-[min(96vw,960px)] sm:w-[min(70vw,960px)]"
+          : "w-[min(92vw,340px)] sm:w-80",
         open
           ? "translate-x-0 opacity-100"
           : "pointer-events-none translate-x-full opacity-0",
@@ -405,6 +409,18 @@ export function WorkspacePanel({
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
+          {onClose && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="md:hidden"
+              onClick={onClose}
+              title="Close workspace panel"
+              aria-label="Close workspace panel"
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          )}
         </div>
       </div>
 

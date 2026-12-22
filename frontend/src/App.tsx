@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -40,11 +40,27 @@ import {
   ParticleAgent,
   type ParticleAgentState,
 } from "@/components/ui/particle-agent";
-import { MarkdownMessage } from "@/components/chat/MarkdownMessage";
 import { ToolCallCard } from "@/components/chat/ToolCallCard";
-import { WorkspacePanel } from "@/components/workspace/WorkspacePanel";
-import { DirectoryPickerModal } from "@/components/workspace/DirectoryPickerModal";
-import { ApiKeyModal } from "@/components/session/ApiKeyModal";
+const MarkdownMessage = lazy(() =>
+  import("@/components/chat/MarkdownMessage").then((m) => ({
+    default: m.MarkdownMessage,
+  })),
+);
+const WorkspacePanel = lazy(() =>
+  import("@/components/workspace/WorkspacePanel").then((m) => ({
+    default: m.WorkspacePanel,
+  })),
+);
+const DirectoryPickerModal = lazy(() =>
+  import("@/components/workspace/DirectoryPickerModal").then((m) => ({
+    default: m.DirectoryPickerModal,
+  })),
+);
+const ApiKeyModal = lazy(() =>
+  import("@/components/session/ApiKeyModal").then((m) => ({
+    default: m.ApiKeyModal,
+  })),
+);
 import { useVoiceMode } from "@/hooks/useVoiceMode";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -91,8 +107,12 @@ export default function App() {
   const [keysModalOpen, setKeysModalOpen] = useState(false);
   const [dirPickerOpen, setDirPickerOpen] = useState(false);
   const [tierFilter, setTierFilter] = useState<"all" | "free" | "paid">("all");
-  const [showSessionsPanel, setShowSessionsPanel] = useState(true);
-  const [showWorkspacePanel, setShowWorkspacePanel] = useState(true);
+  const [showSessionsPanel, setShowSessionsPanel] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+  const [showWorkspacePanel, setShowWorkspacePanel] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : false,
+  );
   const [showChatOverlay, setShowChatOverlay] = useState(true);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
@@ -607,7 +627,7 @@ export default function App() {
 
   if (!authChecked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-950 text-xs text-zinc-400">
+      <div className="flex min-h-dvh items-center justify-center bg-zinc-950 text-xs text-zinc-400">
         Loading harness...
       </div>
     );
@@ -617,8 +637,8 @@ export default function App() {
     const buildCmd =
       "git clone https://github.com/sp4m-08/harness-my.git && cd harness-my && npm install && npm run build:desktop";
     return (
-      <div className="relative flex min-h-screen w-full flex-col items-center justify-between overflow-hidden bg-black px-4 pb-10 pt-4">
-        <div className="relative min-h-[420px] w-full flex-1">
+      <div className="relative flex min-h-dvh w-full flex-col items-center justify-between overflow-hidden bg-black px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-4">
+        <div className="relative min-h-0 w-full flex-1">
           <ParticleAgent state="idle" className="absolute inset-0" />
         </div>
 
@@ -828,28 +848,36 @@ export default function App() {
 
   const tierIndex = tierFilter === "all" ? 0 : tierFilter === "free" ? 1 : 2;
   const stageSlotPadding = [
-    showSessionsPanel ? "md:pl-60" : "",
+    showSessionsPanel ? "lg:pl-60" : "",
     activeSession && showChatOverlay && showWorkspacePanel
       ? "xl:pr-[740px] md:pr-[420px]"
       : activeSession && showChatOverlay
-        ? "md:pr-[430px] xl:pr-[470px]"
+        ? "md:pr-[410px] xl:pr-[470px]"
         : activeSession && showWorkspacePanel
-          ? "lg:pr-72 xl:pr-80"
+          ? "md:pr-80"
           : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-black text-zinc-100">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-black text-zinc-100">
       {/* Unified Top Toolbar */}
-      <header className="relative z-40 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/90 px-3 py-2 backdrop-blur-xl">
-        <div className="flex flex-wrap items-center gap-2">
+      <header className="relative z-40 flex flex-wrap items-center justify-between gap-1.5 border-b border-zinc-800/80 bg-zinc-950/90 px-2.5 py-2 backdrop-blur-xl sm:gap-2 sm:px-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7"
-            onClick={() => setShowSessionsPanel((v) => !v)}
+            className="h-8 w-8 sm:h-7 sm:w-7"
+            onClick={() =>
+              setShowSessionsPanel((v) => {
+                const next = !v;
+                if (next && window.innerWidth < 768) {
+                  setShowWorkspacePanel(false);
+                }
+                return next;
+              })
+            }
             title={showSessionsPanel ? "Hide sessions" : "Show sessions"}
           >
             {showSessionsPanel ? (
@@ -918,7 +946,7 @@ export default function App() {
                   updateSettings({ provider, model_id, reasoning_effort: "" });
                 }}
                 groups={modelGroups}
-                className="w-52"
+                className="w-36 sm:w-48 xl:w-52"
                 menuClassName="w-72"
               />
 
@@ -934,7 +962,7 @@ export default function App() {
                   label: m.name.charAt(0).toUpperCase() + m.name.slice(1),
                   hint: m.description,
                 }))}
-                className="w-32"
+                className="w-28 sm:w-32"
                 menuClassName="w-64"
               />
 
@@ -954,7 +982,7 @@ export default function App() {
                     value: eff,
                     label: eff,
                   }))}
-                  className="w-32"
+                  className="w-28 sm:w-32"
                   menuClassName="w-36"
                 />
               )}
@@ -974,7 +1002,7 @@ export default function App() {
                   { value: "ultra", label: "Ultra", hint: "Strictest brevity" },
                   { value: "off", label: "Off", hint: "Standard verbosity" },
                 ]}
-                className="w-32"
+                className="hidden sm:block sm:w-32"
                 menuClassName="w-52"
               />
 
@@ -1066,8 +1094,16 @@ export default function App() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
-                onClick={() => setShowWorkspacePanel((v) => !v)}
+                className="h-8 w-8 sm:h-7 sm:w-7"
+                onClick={() =>
+                  setShowWorkspacePanel((v) => {
+                    const next = !v;
+                    if (next && window.innerWidth < 768) {
+                      setShowSessionsPanel(false);
+                    }
+                    return next;
+                  })
+                }
                 title={
                   showWorkspacePanel
                     ? "Hide files & diff drawer"
@@ -1124,21 +1160,41 @@ export default function App() {
           slotContainerClassName={stageSlotPadding}
         />
 
+        {/* Mobile tap-to-dismiss backdrop when a side drawer is open */}
+        {(showSessionsPanel || (activeSession && showWorkspacePanel)) && (
+          <div
+            aria-hidden
+            onClick={() => {
+              setShowSessionsPanel(false);
+              setShowWorkspacePanel(false);
+            }}
+            className="fixed inset-0 z-20 bg-black/55 backdrop-blur-[1px] md:hidden"
+          />
+        )}
+
         {/* Animated Left Sessions Sidebar Drawer */}
         <aside
           aria-hidden={!showSessionsPanel}
           className={cn(
-            "drawer-panel absolute inset-y-0 left-0 z-30 flex w-60 flex-col border-r border-zinc-800/90 bg-zinc-950/92 shadow-2xl backdrop-blur-xl",
+            "drawer-panel absolute inset-y-0 left-0 z-30 flex w-[min(82vw,260px)] flex-col border-r border-zinc-800/90 bg-zinc-950/92 shadow-2xl backdrop-blur-xl sm:w-60",
             showSessionsPanel
               ? "translate-x-0 opacity-100"
               : "pointer-events-none -translate-x-full opacity-0",
           )}
         >
-          <div className="border-b border-zinc-800/80 px-3 py-2 text-[11px] font-medium text-zinc-400">
-            Sessions
+          <div className="flex items-center justify-between border-b border-zinc-800/80 px-3 py-2 text-[11px] font-medium text-zinc-400">
+            <span>Sessions</span>
+            <button
+              type="button"
+              onClick={() => setShowSessionsPanel(false)}
+              className="rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 lg:hidden"
+              aria-label="Close sessions drawer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-2">
             {sessions.length === 0 ? (
               <div className="px-2 py-4 text-xs text-zinc-500">
                 Create a session to start coding.
@@ -1156,7 +1212,12 @@ export default function App() {
                 >
                   <button
                     type="button"
-                    onClick={() => setActiveId(s.id)}
+                    onClick={() => {
+                      setActiveId(s.id);
+                      if (window.innerWidth < 1024) {
+                        setShowSessionsPanel(false);
+                      }
+                    }}
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="truncate font-medium">{s.title}</div>
@@ -1210,11 +1271,11 @@ export default function App() {
             )}
 
             {/* Open Agent Stage + Animated Edge-Pinned Floating Chat Rail */}
-            <div className="pointer-events-none relative z-10 flex min-h-0 flex-1 items-end justify-between gap-3 p-3">
+            <div className="pointer-events-none relative z-10 flex min-h-0 flex-1 items-end justify-between gap-2 p-2 sm:gap-3 sm:p-3">
               {/* Unobstructed agent stage status pill (glides right of left drawer) */}
               <div
                 className={cn(
-                  "drawer-panel hidden items-center gap-2 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1.5 text-[11px] text-zinc-300 backdrop-blur-md md:inline-flex",
+                  "drawer-panel hidden items-center gap-2 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1.5 text-[11px] text-zinc-300 backdrop-blur-md lg:inline-flex",
                   showSessionsPanel ? "translate-x-60" : "translate-x-0",
                 )}
               >
@@ -1235,9 +1296,9 @@ export default function App() {
 
               <div
                 className={cn(
-                  "drawer-panel relative h-full w-full md:w-[400px] xl:w-[440px]",
+                  "drawer-panel relative h-full min-w-0 w-full md:w-[380px] xl:w-[440px]",
                   showWorkspacePanel
-                    ? "lg:-translate-x-72 xl:-translate-x-80"
+                    ? "md:-translate-x-80"
                     : "translate-x-0",
                 )}
               >
@@ -1279,7 +1340,7 @@ export default function App() {
                         !nearBottom && timeline.entries.length > 0,
                       );
                     }}
-                    className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3"
+                    className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-3.5"
                   >
                     {timeline.entries.length === 0 &&
                       !streamText &&
@@ -1309,7 +1370,7 @@ export default function App() {
                         return (
                           <div
                             key={msg.id}
-                            className="ml-auto max-w-[88%] rounded-2xl border border-zinc-700/80 bg-zinc-800/90 px-3.5 py-2 text-[12.5px] leading-relaxed text-zinc-100 shadow-md"
+                            className="ml-auto max-w-[88%] break-words rounded-2xl border border-zinc-700/80 bg-zinc-800/90 px-3.5 py-2 text-[12.5px] leading-relaxed text-zinc-100 shadow-md"
                           >
                             <div className="whitespace-pre-wrap">
                               {msg.content}
@@ -1323,9 +1384,9 @@ export default function App() {
                         (msg.reasoning_content?.trim() ?? "") !== "";
 
                       return (
-                        <div key={msg.id} className="flex flex-col gap-1.5">
+                        <div key={msg.id} className="flex min-w-0 flex-col gap-1.5">
                           {hasText ? (
-                            <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/75 px-3.5 py-2.5 shadow-md">
+                            <div className="min-w-0 break-words rounded-2xl border border-zinc-800/90 bg-zinc-900/75 px-3.5 py-2.5 shadow-md">
                               {hasReasoning && (
                                 <details className="mb-2 rounded-xl border border-zinc-800/80 bg-black/50 px-2.5 py-1">
                                   <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
@@ -1337,7 +1398,9 @@ export default function App() {
                                   </pre>
                                 </details>
                               )}
-                              <MarkdownMessage content={msg.content} />
+                              <Suspense fallback={<div className="text-xs text-zinc-400">{msg.content}</div>}>
+                                <MarkdownMessage content={msg.content} />
+                              </Suspense>
                             </div>
                           ) : hasReasoning ? (
                             <details className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-2.5 py-1.5">
@@ -1384,7 +1447,11 @@ export default function App() {
                             {streamReasoning}
                           </pre>
                         )}
-                        {streamText && <MarkdownMessage content={streamText} />}
+                        {streamText && (
+                          <Suspense fallback={<div className="text-xs text-zinc-300">{streamText}</div>}>
+                            <MarkdownMessage content={streamText} />
+                          </Suspense>
+                        )}
                       </div>
                     )}
 
@@ -1540,32 +1607,37 @@ export default function App() {
           </div>
         )}
 
-        <WorkspacePanel
-          open={Boolean(activeSession && showWorkspacePanel)}
-          sessionId={activeSession?.id ?? null}
-          workspacePath={activeSession?.workspace_path}
-          files={files}
-          selectedPath={selectedPath}
-          fileContent={fileContent}
-          diffText={diffText}
-          onSelectFile={handleSelectFile}
-          onRefresh={() => activeSession && loadWorkspace(activeSession.id)}
-        />
+        <Suspense fallback={null}>
+          <WorkspacePanel
+            open={Boolean(activeSession && showWorkspacePanel)}
+            sessionId={activeSession?.id ?? null}
+            workspacePath={activeSession?.workspace_path}
+            files={files}
+            selectedPath={selectedPath}
+            fileContent={fileContent}
+            diffText={diffText}
+            onSelectFile={handleSelectFile}
+            onRefresh={() => activeSession && loadWorkspace(activeSession.id)}
+            onClose={() => setShowWorkspacePanel(false)}
+          />
+        </Suspense>
       </main>
 
-      <ApiKeyModal
-        open={keysModalOpen}
-        keys={keys}
-        onClose={() => setKeysModalOpen(false)}
-        onUpdated={() => refreshMeta().catch(() => {})}
-      />
+      <Suspense fallback={null}>
+        <ApiKeyModal
+          open={keysModalOpen}
+          keys={keys}
+          onClose={() => setKeysModalOpen(false)}
+          onUpdated={() => refreshMeta().catch(() => {})}
+        />
 
-      <DirectoryPickerModal
-        open={dirPickerOpen}
-        fsInfo={fsInfo}
-        onClose={() => setDirPickerOpen(false)}
-        onSelectDirectory={(dirPath) => createSessionInDir(dirPath)}
-      />
+        <DirectoryPickerModal
+          open={dirPickerOpen}
+          fsInfo={fsInfo}
+          onClose={() => setDirPickerOpen(false)}
+          onSelectDirectory={(dirPath) => createSessionInDir(dirPath)}
+        />
+      </Suspense>
     </div>
   );
 }

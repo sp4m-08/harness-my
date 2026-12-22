@@ -107,7 +107,7 @@ export function DropdownSelect({
         data-open={open}
         aria-hidden={!open}
         className={cn(
-          "dropdown-panel absolute left-0 top-[calc(100%+6px)] z-50 max-h-72 min-w-[220px] overflow-y-auto rounded-xl border border-zinc-800/90 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-xl",
+          "dropdown-panel absolute left-0 top-[calc(100%+6px)] z-50 max-h-72 min-w-[200px] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-zinc-800/90 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-xl",
           menuClassName,
         )}
       >

@@ -1126,6 +1126,7 @@ function createFigure(canvas: HTMLCanvasElement, { reduced, pointer, level, rig,
 
   let raf = 0;
   let last = 0;
+  let inView = true;
   const tick = (now: number) => {
     const dt = Math.min(0.033, (now - last) / 1000);
     last = now;
@@ -1136,7 +1137,7 @@ function createFigure(canvas: HTMLCanvasElement, { reduced, pointer, level, rig,
     raf = requestAnimationFrame(tick);
   };
   const start = () => {
-    if (raf || reduced) return;
+    if (raf || reduced || !inView || document.hidden) return;
     last = performance.now();
     raf = requestAnimationFrame(tick);
   };
@@ -1144,7 +1145,16 @@ function createFigure(canvas: HTMLCanvasElement, { reduced, pointer, level, rig,
     cancelAnimationFrame(raf);
     raf = 0;
   };
-  const watcher = new IntersectionObserver(([entry]) => (entry.isIntersecting ? start() : stop()));
+  const onVisibility = () => {
+    if (document.hidden) stop();
+    else start();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  const watcher = new IntersectionObserver(([entry]) => {
+    inView = entry.isIntersecting;
+    if (inView) start();
+    else stop();
+  });
   watcher.observe(canvas);
 
   return {
@@ -1199,6 +1209,7 @@ function createFigure(canvas: HTMLCanvasElement, { reduced, pointer, level, rig,
     destroy() {
       stop();
       watcher.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
     },
   };
 }
