@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ExternalLink,
   FileCode2,
   Folder,
   GitCompareArrows,
   Loader2,
+  Maximize2,
+  Minimize2,
+  Monitor,
   MonitorPlay,
   Play,
   RefreshCw,
+  Smartphone,
+  Tablet,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -35,6 +42,9 @@ export function WorkspacePanel({
   onRefresh,
 }: WorkspacePanelProps) {
   const [tab, setTab] = useState<"files" | "diff" | "preview">("files");
+  const [drawerExpanded, setDrawerExpanded] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [viewport, setViewport] = useState<"full" | "tablet" | "mobile">("full");
   const [selectedHtml, setSelectedHtml] = useState("");
   const [selectedPy, setSelectedPy] = useState("");
   const [capturing, setCapturing] = useState(false);
@@ -137,6 +147,19 @@ export function WorkspacePanel({
   }, [selectedPath]);
 
   useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreen]);
+
+  useEffect(() => {
+    if (!selectedHtml) setFullscreen(false);
+  }, [selectedHtml]);
+
+  useEffect(() => {
     if (pyFiles.length === 0) {
       setSelectedPy("");
       return;
@@ -165,12 +188,18 @@ export function WorkspacePanel({
   };
 
   const tabIdx = tab === "files" ? 0 : tab === "diff" ? 1 : 2;
+  const previewSrc =
+    sessionId && selectedHtml
+      ? `/api/sessions/${sessionId}/preview/file/${selectedHtml}?t=${previewNonce}`
+      : "";
 
   return (
+    <>
     <aside
       aria-hidden={!open}
       className={cn(
-        "drawer-panel absolute inset-y-0 right-0 z-30 flex w-72 flex-col border-l border-zinc-800/90 bg-zinc-950/92 shadow-2xl backdrop-blur-xl xl:w-80",
+        "drawer-panel absolute inset-y-0 right-0 z-30 flex flex-col border-l border-zinc-800/90 bg-zinc-950/92 shadow-2xl backdrop-blur-xl transition-[transform,opacity,width] duration-250 ease-[var(--ease-drawer)]",
+        drawerExpanded ? "w-[min(68vw,960px)]" : "w-72 xl:w-80",
         open
           ? "translate-x-0 opacity-100"
           : "pointer-events-none translate-x-full opacity-0",
@@ -222,17 +251,32 @@ export function WorkspacePanel({
           </button>
         </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setPreviewNonce(Date.now());
-            onRefresh();
-          }}
-          title="Refresh workspace"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-        </Button>
+        <div className="flex items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setDrawerExpanded((v) => !v)}
+            title={drawerExpanded ? "Collapse panel width" : "Expand panel width"}
+            aria-label={drawerExpanded ? "Collapse panel width" : "Expand panel width"}
+          >
+            {drawerExpanded ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setPreviewNonce(Date.now());
+              onRefresh();
+            }}
+            title="Refresh workspace"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </div>
 
       {tab === "files" ? (
@@ -327,7 +371,7 @@ export function WorkspacePanel({
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
           {sessionId && selectedHtml && (
             <div className="flex min-h-[280px] flex-1 flex-col overflow-hidden rounded-xl border border-zinc-800 bg-white">
-              <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-400">
+              <div className="flex items-center justify-between gap-1.5 border-b border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-400">
                 {htmlFiles.length > 1 ? (
                   <select
                     aria-label="HTML preview file"
@@ -345,15 +389,35 @@ export function WorkspacePanel({
                     ))}
                   </select>
                 ) : (
-                  <span className="truncate font-mono">{selectedHtml}</span>
+                  <span className="truncate font-mono text-zinc-300">{selectedHtml}</span>
                 )}
-                <span className="shrink-0">sandboxed iframe</span>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setFullscreen(true)}
+                    title="Open full-screen preview"
+                    aria-label="Open full-screen preview"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-zinc-700/80 bg-zinc-950 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                  </button>
+                  <a
+                    href={previewSrc}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open preview in new tab"
+                    aria-label="Open preview in new tab"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-zinc-700/80 bg-zinc-950 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
               </div>
               <iframe
                 key={`${sessionId}:${selectedHtml}:${previewNonce}`}
                 title="Workspace HTML Preview"
                 sandbox="allow-scripts"
-                src={`/api/sessions/${sessionId}/preview/file/${selectedHtml}?t=${previewNonce}`}
+                src={previewSrc}
                 className="min-h-[240px] w-full flex-1 bg-white"
               />
             </div>
@@ -422,5 +486,141 @@ export function WorkspacePanel({
         </div>
       )}
     </aside>
+
+    {sessionId && selectedHtml && (
+      <div
+        data-open={fullscreen}
+        aria-hidden={!fullscreen}
+        className="modal-backdrop fixed inset-0 z-50 flex flex-col bg-black/85 p-3 backdrop-blur-md sm:p-5"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) setFullscreen(false);
+        }}
+      >
+        <div className="modal-surface flex h-full w-full flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/90 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <MonitorPlay className="h-4 w-4 shrink-0 text-zinc-300" />
+              {htmlFiles.length > 1 ? (
+                <select
+                  aria-label="Full-screen HTML preview file"
+                  value={selectedHtml}
+                  onChange={(e) => {
+                    setSelectedHtml(e.target.value);
+                    setPreviewNonce(Date.now());
+                  }}
+                  className="h-7 rounded-md border border-zinc-700 bg-zinc-950 px-2 font-mono text-xs text-zinc-100"
+                >
+                  {htmlFiles.map((f) => (
+                    <option key={f.path} value={f.path}>
+                      {f.path}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="truncate font-mono text-xs text-zinc-100">
+                  {selectedHtml}
+                </span>
+              )}
+              <span className="hidden text-[11px] text-zinc-500 sm:inline">
+                sandboxed iframe
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <div className="hidden items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 sm:flex">
+                <button
+                  type="button"
+                  onClick={() => setViewport("full")}
+                  title="Desktop (100%)"
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors",
+                    viewport === "full"
+                      ? "bg-zinc-800 text-white"
+                      : "text-zinc-400 hover:text-zinc-200",
+                  )}
+                >
+                  <Monitor className="h-3 w-3" />
+                  Desktop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewport("tablet")}
+                  title="Tablet (768px)"
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors",
+                    viewport === "tablet"
+                      ? "bg-zinc-800 text-white"
+                      : "text-zinc-400 hover:text-zinc-200",
+                  )}
+                >
+                  <Tablet className="h-3 w-3" />
+                  Tablet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewport("mobile")}
+                  title="Mobile (390px)"
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors",
+                    viewport === "mobile"
+                      ? "bg-zinc-800 text-white"
+                      : "text-zinc-400 hover:text-zinc-200",
+                  )}
+                >
+                  <Smartphone className="h-3 w-3" />
+                  Mobile
+                </button>
+              </div>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setPreviewNonce(Date.now())}
+                title="Reload preview"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+              <a
+                href={previewSrc}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 text-xs text-zinc-200 transition-colors hover:bg-zinc-800"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Open tab</span>
+              </a>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Close full-screen preview"
+                onClick={() => setFullscreen(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-950 p-2 sm:p-4">
+            {fullscreen && (
+              <iframe
+                key={`full:${sessionId}:${selectedHtml}:${previewNonce}`}
+                title="Full-Screen Workspace HTML Preview"
+                sandbox="allow-scripts"
+                src={previewSrc}
+                className={cn(
+                  "h-full rounded-lg border border-zinc-800 bg-white shadow-2xl transition-[width] duration-200 ease-[var(--ease-out)]",
+                  viewport === "full"
+                    ? "w-full"
+                    : viewport === "tablet"
+                      ? "w-[768px] max-w-full"
+                      : "w-[390px] max-w-full",
+                )}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
