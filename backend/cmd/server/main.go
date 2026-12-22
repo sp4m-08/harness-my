@@ -13,6 +13,7 @@ import (
 	"harness_custom/internal/config"
 	"harness_custom/internal/model"
 	"harness_custom/internal/sandbox"
+	"harness_custom/internal/skills"
 	"harness_custom/internal/store"
 	"harness_custom/internal/tools"
 )
@@ -60,7 +61,9 @@ func main() {
 
 	broker := api.NewBroker()
 	sbx := sandbox.NewDockerSandbox(cfg.SandboxImage)
-	rt := api.NewSessionRuntime(st, broker, cfg, reg, tools.NewDefaultRegistry(), sbx, providers)
+	skillCat := skills.Discover()
+	log.Printf("discovered %d harness skills from %s", len(skillCat.List()), skillCat.Root())
+	rt := api.NewSessionRuntime(st, broker, cfg, reg, tools.NewDefaultRegistryWithSkills(skillCat), skillCat, sbx, providers)
 	router := api.NewRouter(cfg, reg, st, rt, broker)
 
 	srv := &http.Server{

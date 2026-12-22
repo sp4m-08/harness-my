@@ -319,3 +319,84 @@ func TestRunnerLoadsAgentsMemoryAndTriggersVerificationHook(t *testing.T) {
 		t.Fatalf("expected [VERIFICATION HOOK] message on turn 3, got %q", lastUserOrHook.Content)
 	}
 }
+
+func TestRunnerProgressiveSkillDisclosureAndDesignHook(t *testing.T) {
+	ws := t.TempDir()
+	fake := &model.FakeProvider{
+		Turns: []model.FakeTurn{
+			{
+				Events: []model.StreamEvent{
+					{
+						Type: model.EventToolCall,
+						ToolCall: &model.ToolCall{
+							ID:        "call_html",
+							Name:      "write_file",
+							Arguments: json.RawMessage(`{"path":"index.html","content":"<h1>Hi</h1>"}`),
+						},
+					},
+					{Type: model.EventDone, StopReason: "tool_calls"},
+				},
+			},
+			// Model tries to stop after writing HTML without loading any design skill.
+			{
+				Events: []model.StreamEvent{
+					{Type: model.EventTextDelta, TextDelta: "Built index.html."},
+					{Type: model.EventDone, StopReason: "stop"},
+				},
+			},
+			// Model responds to DESIGN SKILL HOOK by calling load_skill("impeccable").
+			{
+				Events: []model.StreamEvent{
+					{
+						Type: model.EventToolCall,
+						ToolCall: &model.ToolCall{
+							ID:        "call_skill",
+							Name:      "load_skill",
+							Arguments: json.RawMessage(`{"name":"impeccable"}`),
+						},
+					},
+					{Type: model.EventDone, StopReason: "tool_calls"},
+				},
+			},
+			{
+				Events: []model.StreamEvent{
+					{Type: model.EventTextDelta, TextDelta: "Polished with impeccable."},
+					{Type: model.EventDone, StopReason: "stop"},
+				},
+			},
+		},
+	}
+
+	res, err := NewRunner().Run(context.Background(), RunConfig{
+		SessionID:     "sess-skills",
+		WorkspaceRoot: ws,
+		Provider:      fake,
+		APIKey:        "test-key",
+		Model:         config.ModelSpec{ID: "fake/model", ContextWindow: 32000, SupportsTools: true},
+		Mode:          mustMode(t, "action", true),
+		Tools:         tools.NewDefaultRegistry(),
+	}, nil, "Build a landing page")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.StopReason != "completed" {
+		t.Fatalf("expected completed, got %s", res.StopReason)
+	}
+	sys := fake.Requests[0].Messages[0].Content
+	if !strings.Contains(sys, "`impeccable`") || !strings.Contains(sys, "`motion-design`") || !strings.Contains(sys, "load_skill") {
+		t.Fatalf("expected progressive skills summary in system prompt")
+	}
+	// Turn 3 must receive [DESIGN SKILL HOOK].
+	if len(fake.Requests) < 4 {
+		t.Fatalf("expected at least 4 turns, got %d", len(fake.Requests))
+	}
+	hookMsg := fake.Requests[2].Messages[len(fake.Requests[2].Messages)-1]
+	if !strings.Contains(hookMsg.Content, "[DESIGN SKILL HOOK]") {
+		t.Fatalf("expected [DESIGN SKILL HOOK], got %q", hookMsg.Content)
+	}
+	// Turn 4 must receive the loaded impeccable skill body.
+	skillToolMsg := fake.Requests[3].Messages[len(fake.Requests[3].Messages)-1]
+	if !strings.Contains(skillToolMsg.Content, "# Skill: impeccable") {
+		t.Fatalf("expected loaded impeccable skill output, got %q", skillToolMsg.Content)
+	}
+}

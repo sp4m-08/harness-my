@@ -13,6 +13,7 @@ import (
 	"harness_custom/internal/model"
 	"harness_custom/internal/modes"
 	"harness_custom/internal/sandbox"
+	"harness_custom/internal/skills"
 	"harness_custom/internal/tools"
 )
 
@@ -103,6 +104,7 @@ func main() {
 		prompt = strings.TrimSpace(prompt)
 	}
 
+	skillCat := skills.Discover()
 	res, err := agent.NewRunner().Run(context.Background(), agent.RunConfig{
 		SessionID:       "cli-session",
 		WorkspaceRoot:   *workspace,
@@ -111,7 +113,8 @@ func main() {
 		Model:           modelSpec,
 		Mode:            modes.NewPolicy(modeSpec, *auto),
 		ReasoningEffort: *effort,
-		Tools:           tools.NewDefaultRegistry(),
+		Tools:           tools.NewDefaultRegistryWithSkills(skillCat),
+		Skills:          skillCat,
 		Sandbox:         sandbox.NewDockerSandbox(cfg.SandboxImage),
 		Sink:            cliSink{},
 		Gate:            &cliGate{reader: reader},

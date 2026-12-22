@@ -13,6 +13,7 @@ import (
 	"harness_custom/internal/model"
 	"harness_custom/internal/modes"
 	"harness_custom/internal/sandbox"
+	"harness_custom/internal/skills"
 	"harness_custom/internal/store"
 	"harness_custom/internal/tools"
 )
@@ -25,6 +26,7 @@ type SessionRuntime struct {
 	cfg       config.Config
 	registry  config.Registry
 	tools     *tools.Registry
+	skills    *skills.Catalog
 	sandbox   sandbox.Sandbox
 	providers map[string]model.Provider
 
@@ -39,6 +41,7 @@ func NewSessionRuntime(
 	cfg config.Config,
 	reg config.Registry,
 	tr *tools.Registry,
+	sk *skills.Catalog,
 	sb sandbox.Sandbox,
 	providers map[string]model.Provider,
 ) *SessionRuntime {
@@ -48,6 +51,7 @@ func NewSessionRuntime(
 		cfg:       cfg,
 		registry:  reg,
 		tools:     tr,
+		skills:    sk,
 		sandbox:   sb,
 		providers: providers,
 		active:    make(map[string]context.CancelFunc),
@@ -190,6 +194,7 @@ func (r *SessionRuntime) executeRun(ctx context.Context, sess store.Session, pro
 		ReasoningEffort: sess.ReasoningEffort,
 		PonytailLevel:   sess.PonytailLevel,
 		Tools:           r.tools,
+		Skills:          r.skills,
 		Sandbox:         r.sandbox,
 		Sink:            sink,
 		Gate:            gate,

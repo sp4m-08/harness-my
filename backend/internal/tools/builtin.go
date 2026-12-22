@@ -10,12 +10,18 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"harness_custom/internal/skills"
 	"strings"
 	"time"
 )
 
-// NewDefaultRegistry returns all built-in coding tools.
+// NewDefaultRegistry returns all built-in coding tools with auto-discovered skills.
 func NewDefaultRegistry() *Registry {
+	return NewDefaultRegistryWithSkills(skills.Discover())
+}
+
+// NewDefaultRegistryWithSkills returns all built-in coding tools wired to a skill catalog.
+func NewDefaultRegistryWithSkills(cat *skills.Catalog) *Registry {
 	return NewRegistry(
 		listFilesTool{},
 		readFileTool{},
@@ -24,6 +30,7 @@ func NewDefaultRegistry() *Registry {
 		editFileTool{},
 		runCommandTool{},
 		updateTasksTool{},
+		loadSkillTool{catalog: cat},
 	)
 }
 
@@ -546,4 +553,48 @@ func (updateTasksTool) Execute(_ context.Context, execCtx ExecutionContext, raw 
 			len(args.Tasks), counts["passing"], counts["in_progress"], counts["pending"], counts["failed"]),
 		ChangedPaths: []string{"tasks.json"},
 	}, nil
+}
+
+// 8. load_skill
+type loadSkillTool struct {
+	catalog *skills.Catalog
+}
+
+func (loadSkillTool) Name() string               { return "load_skill" }
+func (loadSkillTool) Permission() PermissionLevel { return PermRead }
+func (loadSkillTool) Description() string {
+	return "Load full instructions or a reference file for an installed harness skill (progressive disclosure). Always load relevant design skills before creating or editing UI, frontend, or animated code."
+}
+func (loadSkillTool) Schema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"name"},
+		"properties": map[string]any{
+			"name": map[string]any{"type": "string", "description": "Skill name from the available skills list (e.g. frontend-design, impeccable, motion-design, design-taste-frontend, web-design-guidelines, ui-ux-pro-max, shadcn)"},
+			"file": map[string]any{"type": "string", "description": "Optional relative reference file inside the skill directory"},
+		},
+	}
+}
+
+func (t loadSkillTool) Execute(_ context.Context, _ ExecutionContext, raw json.RawMessage) (Result, error) {
+	var args struct {
+		Name string `json:"name"`
+		File string `json:"file"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return Result{}, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if strings.TrimSpace(args.Name) == "" {
+		return Result{}, fmt.Errorf("name is required")
+	}
+	cat := t.catalog
+	if cat == nil {
+		cat = skills.Discover()
+	}
+	content, err := cat.Load(args.Name, args.File)
+	if err != nil {
+		return Result{}, err
+	}
+	out, truncated := TruncateOutput(content, 20000)
+	return Result{Output: out, IsTruncated: truncated}, nil
 }
