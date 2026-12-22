@@ -1,6 +1,8 @@
 import type {
   APIKeyMeta,
   ApprovalItem,
+  FSBrowseResult,
+  FSInfo,
   Registry,
   Session,
   StoredMessage,
@@ -103,5 +105,14 @@ export const api = {
     req<{ image_url: string }>(`/api/sessions/${id}/preview/capture`, {
       method: "POST",
       body: JSON.stringify({ path }),
+    }),
+  fsInfo: () => req<FSInfo>("/api/fs/info"),
+  browseFS: (path?: string) =>
+    req<FSBrowseResult>(
+      `/api/fs/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+    ),
+  pickDirectory: () =>
+    req<{ supported: boolean; path: string }>("/api/fs/pick-directory", {
+      method: "POST",
     }),
 };

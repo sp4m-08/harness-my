@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
   ExternalLink,
   FileCode2,
   Folder,
+  FolderOpen,
   GitCompareArrows,
   Loader2,
   Maximize2,
@@ -23,6 +28,7 @@ import type { WorkspaceFileNode } from "@/lib/types";
 interface WorkspacePanelProps {
   open: boolean;
   sessionId: string | null;
+  workspacePath?: string;
   files: WorkspaceFileNode[];
   selectedPath: string | null;
   fileContent: string;
@@ -31,9 +37,68 @@ interface WorkspacePanelProps {
   onRefresh: () => void;
 }
 
+interface TreeNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children: TreeNode[];
+}
+
+function buildDirectoryTree(items: WorkspaceFileNode[]): TreeNode[] {
+  const roots: TreeNode[] = [];
+  const dirMap = new Map<string, TreeNode>();
+
+  const ensureDir = (dirPath: string): TreeNode => {
+    const existing = dirMap.get(dirPath);
+    if (existing) return existing;
+    const parts = dirPath.split("/");
+    const name = parts[parts.length - 1];
+    const node: TreeNode = { name, path: dirPath, isDir: true, children: [] };
+    dirMap.set(dirPath, node);
+    if (parts.length === 1) {
+      roots.push(node);
+    } else {
+      const parentPath = parts.slice(0, -1).join("/");
+      ensureDir(parentPath).children.push(node);
+    }
+    return node;
+  };
+
+  for (const item of items) {
+    const clean = item.path.replace(/^\/+|\/+$/g, "");
+    if (!clean) continue;
+    if (item.is_dir) {
+      ensureDir(clean);
+    } else {
+      const parts = clean.split("/");
+      const name = parts[parts.length - 1];
+      const fileNode: TreeNode = { name, path: clean, isDir: false, children: [] };
+      if (parts.length === 1) {
+        roots.push(fileNode);
+      } else {
+        const parentPath = parts.slice(0, -1).join("/");
+        ensureDir(parentPath).children.push(fileNode);
+      }
+    }
+  }
+
+  const sortNodes = (list: TreeNode[]) => {
+    list.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const n of list) {
+      if (n.isDir) sortNodes(n.children);
+    }
+  };
+  sortNodes(roots);
+  return roots;
+}
+
 export function WorkspacePanel({
   open,
   sessionId,
+  workspacePath,
   files,
   selectedPath,
   fileContent,
@@ -45,6 +110,8 @@ export function WorkspacePanel({
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [viewport, setViewport] = useState<"full" | "tablet" | "mobile">("full");
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const [copiedPath, setCopiedPath] = useState(false);
   const [selectedHtml, setSelectedHtml] = useState("");
   const [selectedPy, setSelectedPy] = useState("");
   const [capturing, setCapturing] = useState(false);
@@ -64,6 +131,68 @@ export function WorkspacePanel({
       ),
     [files],
   );
+
+  const fileTree = useMemo(
+    () => buildDirectoryTree(visibleFiles),
+    [visibleFiles],
+  );
+
+  const toggleDir = (dirPath: string) => {
+    setExpandedDirs((prev) => ({
+      ...prev,
+      [dirPath]: !(prev[dirPath] ?? true),
+    }));
+  };
+
+  const renderTree = (nodes: TreeNode[], depth = 0): React.ReactNode =>
+    nodes.map((node) => {
+      if (node.isDir) {
+        const isOpen = expandedDirs[node.path] ?? depth === 0;
+        return (
+          <li key={node.path}>
+            <button
+              type="button"
+              onClick={() => toggleDir(node.path)}
+              style={{ paddingLeft: `${8 + depth * 12}px` }}
+              className="interactive-item flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left font-mono text-[11px] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+            >
+              {isOpen ? (
+                <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
+              ) : (
+                <ChevronRight className="h-3 w-3 shrink-0 text-zinc-500" />
+              )}
+              {isOpen ? (
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              ) : (
+                <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+              )}
+              <span className="truncate">{node.name}</span>
+            </button>
+            {isOpen && node.children.length > 0 && (
+              <ul className="space-y-0.5">{renderTree(node.children, depth + 1)}</ul>
+            )}
+          </li>
+        );
+      }
+      return (
+        <li key={node.path}>
+          <button
+            type="button"
+            onClick={() => onSelectFile(node.path)}
+            style={{ paddingLeft: `${22 + depth * 12}px` }}
+            className={cn(
+              "interactive-item flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left font-mono text-[11px]",
+              selectedPath === node.path
+                ? "bg-zinc-800 text-white"
+                : "text-zinc-300 hover:bg-zinc-900",
+            )}
+          >
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <span className="truncate">{node.name}</span>
+          </button>
+        </li>
+      );
+    });
 
   const htmlFiles = useMemo(
     () =>
@@ -281,37 +410,39 @@ export function WorkspacePanel({
 
       {tab === "files" ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="max-h-56 overflow-y-auto border-b border-zinc-800/80 p-2">
-            {visibleFiles.length === 0 ? (
+          {workspacePath && (
+            <div className="flex items-center justify-between gap-1.5 border-b border-zinc-800/80 bg-zinc-900/40 px-2.5 py-1.5">
+              <div className="flex min-w-0 items-center gap-1.5" title={workspacePath}>
+                <FolderOpen className="h-3 w-3 shrink-0 text-zinc-400" />
+                <span className="truncate font-mono text-[10px] text-zinc-400">
+                  {workspacePath}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(workspacePath);
+                  setCopiedPath(true);
+                  window.setTimeout(() => setCopiedPath(false), 1500);
+                }}
+                title="Copy directory path"
+                className="shrink-0 rounded p-0.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+              >
+                {copiedPath ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </button>
+            </div>
+          )}
+          <div className="max-h-60 overflow-y-auto border-b border-zinc-800/80 p-2">
+            {fileTree.length === 0 ? (
               <div className="px-2 py-3 text-xs text-zinc-500">
                 Empty workspace
               </div>
             ) : (
-              <ul className="space-y-0.5">
-                {visibleFiles.map((f) => (
-                  <li key={f.path}>
-                    <button
-                      type="button"
-                      disabled={f.is_dir}
-                      onClick={() => onSelectFile(f.path)}
-                      className={cn(
-                        "interactive-item flex w-full items-center gap-2 rounded-md px-2 py-1 text-left font-mono text-[11px]",
-                        selectedPath === f.path
-                          ? "bg-zinc-800 text-white"
-                          : "text-zinc-300 hover:bg-zinc-900",
-                        f.is_dir && "cursor-default text-zinc-500",
-                      )}
-                    >
-                      {f.is_dir ? (
-                        <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                      ) : (
-                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      )}
-                      <span className="truncate">{f.path}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <ul className="space-y-0.5">{renderTree(fileTree)}</ul>
             )}
           </div>
           <div className="min-h-0 flex-1 overflow-auto p-3">

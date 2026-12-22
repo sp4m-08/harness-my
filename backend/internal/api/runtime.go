@@ -21,7 +21,7 @@ import (
 // SessionRuntime coordinates active background agent runs, cancellation,
 // persistence, and interactive approval channels.
 type SessionRuntime struct {
-	store     *store.Store
+	store     store.Repository
 	broker    *Broker
 	cfg       config.Config
 	registry  config.Registry
@@ -36,7 +36,7 @@ type SessionRuntime struct {
 }
 
 func NewSessionRuntime(
-	st *store.Store,
+	st store.Repository,
 	broker *Broker,
 	cfg config.Config,
 	reg config.Registry,

@@ -17,3 +17,9 @@ workspaces/
 
 # Large bundled media assets inside installed skill packs
 .agents/skills/design-taste-frontend/assets/
+
+# Generated desktop bundle copies (synced by build script)
+backend/cmd/desktop/frontend_dist/*
+!backend/cmd/desktop/frontend_dist/.keep
+backend/internal/skills/bundled/*
+!backend/internal/skills/bundled/.keep

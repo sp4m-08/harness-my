@@ -1,13 +1,18 @@
 package skills
 
 import (
+	"embed"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 )
+
+//go:embed all:bundled
+var bundledFS embed.FS
 
 // Skill describes an installed harness skill discovered from SKILL.md.
 type Skill struct {
@@ -20,12 +25,13 @@ type Skill struct {
 // Catalog holds discovered skills keyed by normalized name.
 type Catalog struct {
 	root   string
+	fsys   fs.FS
 	skills map[string]Skill
 	order  []string
 }
 
 // Discover scans the first valid skills root (explicit dirs, HARNESS_SKILLS_DIR,
-// or .agents/skills / skills walking up from cwd) and loads SKILL.md metadata.
+// .agents/skills / skills walking up from cwd, or the embedded desktop bundle).
 func Discover(dirs ...string) *Catalog {
 	candidates := dirs
 	if len(candidates) == 0 {
@@ -42,17 +48,22 @@ func Discover(dirs ...string) *Catalog {
 		)
 	}
 
-	cat := &Catalog{skills: make(map[string]Skill)}
 	for _, dir := range candidates {
 		if strings.TrimSpace(dir) == "" {
 			continue
 		}
-		loaded, ok := loadFromDir(dir)
-		if ok {
+		if loaded, ok := loadFromDir(dir); ok {
 			return loaded
 		}
 	}
-	return cat
+	if len(dirs) == 0 {
+		if sub, err := fs.Sub(bundledFS, "bundled"); err == nil {
+			if loaded, ok := loadFromFS("bundled://skills", sub); ok {
+				return loaded
+			}
+		}
+	}
+	return &Catalog{skills: make(map[string]Skill)}
 }
 
 func loadFromDir(root string) (*Catalog, bool) {
@@ -60,22 +71,27 @@ func loadFromDir(root string) (*Catalog, bool) {
 	if err != nil {
 		return nil, false
 	}
-	entries, err := os.ReadDir(absRoot)
+	return loadFromFS(absRoot, os.DirFS(absRoot))
+}
+
+func loadFromFS(rootLabel string, fsys fs.FS) (*Catalog, bool) {
+	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, false
 	}
 
 	cat := &Catalog{
-		root:   absRoot,
+		root:   rootLabel,
+		fsys:   fsys,
 		skills: make(map[string]Skill),
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		skillDir := filepath.Join(absRoot, entry.Name())
-		skillFile := filepath.Join(skillDir, "SKILL.md")
-		raw, rErr := os.ReadFile(skillFile)
+		skillDir := entry.Name()
+		skillFile := path.Join(skillDir, "SKILL.md")
+		raw, rErr := fs.ReadFile(fsys, skillFile)
 		if rErr != nil {
 			continue
 		}
@@ -168,23 +184,29 @@ func (c *Catalog) Load(name, refFile string) (string, error) {
 
 	refFile = strings.TrimSpace(refFile)
 	if refFile != "" {
-		target, err := safeResolveInside(sk.Dir, refFile)
-		if err != nil {
-			return "", err
+		cleanRef := path.Clean(filepath.ToSlash(refFile))
+		if filepath.IsAbs(refFile) || cleanRef == "." || cleanRef == ".." || strings.HasPrefix(cleanRef, "../") || !fs.ValidPath(cleanRef) {
+			return "", fmt.Errorf("invalid skill reference path %q", refFile)
 		}
-		raw, err := os.ReadFile(target)
+		joined := path.Join(sk.Dir, cleanRef)
+		if !strings.HasPrefix(c.root, "bundled://") {
+			if _, err := safeResolveInside(filepath.Join(c.root, sk.Dir), refFile); err != nil {
+				return "", err
+			}
+		}
+		raw, err := fs.ReadFile(c.fsys, joined)
 		if err != nil {
 			return "", fmt.Errorf("read skill reference %q: %w", refFile, err)
 		}
-		return fmt.Sprintf("# Skill `%s` (%s)\n\n%s", sk.Name, filepath.ToSlash(refFile), string(raw)), nil
+		return fmt.Sprintf("# Skill `%s` (%s)\n\n%s", sk.Name, cleanRef, string(raw)), nil
 	}
 
-	raw, err := os.ReadFile(sk.Path)
+	raw, err := fs.ReadFile(c.fsys, sk.Path)
 	if err != nil {
 		return "", fmt.Errorf("read skill %q: %w", sk.Name, err)
 	}
 	_, _, body := parseFrontmatter(string(raw))
-	refs := listSkillReferences(sk.Dir, 25)
+	refs := listSkillReferences(c.fsys, sk.Dir, 25)
 
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf("# Skill: %s\n\n%s", sk.Name, strings.TrimSpace(body)))
@@ -197,25 +219,25 @@ func (c *Catalog) Load(name, refFile string) (string, error) {
 	return out.String(), nil
 }
 
-func listSkillReferences(skillDir string, limit int) []string {
+func listSkillReferences(fsys fs.FS, skillDir string, limit int) []string {
 	var refs []string
 	allowedRoots := []string{"reference", "references", "subskills", "docs"}
 	for _, sub := range allowedRoots {
-		subDir := filepath.Join(skillDir, sub)
-		if _, err := os.Stat(subDir); err != nil {
+		subDir := path.Join(skillDir, sub)
+		if _, err := fs.Stat(fsys, subDir); err != nil {
 			continue
 		}
-		_ = filepath.WalkDir(subDir, func(p string, d fs.DirEntry, err error) error {
+		_ = fs.WalkDir(fsys, subDir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return nil
 			}
-			ext := strings.ToLower(filepath.Ext(d.Name()))
+			ext := strings.ToLower(path.Ext(d.Name()))
 			if ext != ".md" && ext != ".txt" && ext != ".json" {
 				return nil
 			}
-			rel, rErr := filepath.Rel(skillDir, p)
-			if rErr == nil {
-				refs = append(refs, filepath.ToSlash(rel))
+			rel := strings.TrimPrefix(p, skillDir+"/")
+			if rel != p {
+				refs = append(refs, rel)
 			}
 			if len(refs) >= limit {
 				return fs.SkipAll

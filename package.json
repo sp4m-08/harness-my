@@ -5,6 +5,7 @@
   "scripts": {
     "build:backend": "cd backend && go build -o ../bin/server.exe ./cmd/server && go build -o ../bin/cli.exe ./cmd/cli",
     "build:frontend": "cd frontend && npm run build",
+    "build:desktop": "node scripts/build-desktop.mjs",
     "build": "npm run build:backend && npm run build:frontend",
     "test:backend": "cd backend && go test ./...",
     "test:frontend": "cd frontend && npm run build",

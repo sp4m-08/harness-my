@@ -42,6 +42,10 @@ func OpenPool(ctx context.Context, databaseURL string) (*Store, error) {
 	return &Store{Pool: pool}, nil
 }
 
+func (s *Store) Ping(ctx context.Context) error {
+	return s.Pool.Ping(ctx)
+}
+
 func (s *Store) Close() {
 	if s != nil && s.Pool != nil {
 		s.Pool.Close()

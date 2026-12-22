@@ -6,6 +6,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  FolderOpen,
   KeyRound,
   LogOut,
   Mic,
@@ -38,6 +39,7 @@ import {
 import { MarkdownMessage } from "@/components/chat/MarkdownMessage";
 import { ToolCallCard } from "@/components/chat/ToolCallCard";
 import { WorkspacePanel } from "@/components/workspace/WorkspacePanel";
+import { DirectoryPickerModal } from "@/components/workspace/DirectoryPickerModal";
 import { ApiKeyModal } from "@/components/session/ApiKeyModal";
 import { useVoiceMode } from "@/hooks/useVoiceMode";
 import { api } from "@/lib/api";
@@ -45,6 +47,7 @@ import { cn } from "@/lib/utils";
 import type {
   APIKeyMeta,
   ApprovalItem,
+  FSInfo,
   Registry,
   Session,
   StoredMessage,
@@ -76,7 +79,9 @@ export default function App() {
 
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [keys, setKeys] = useState<APIKeyMeta[]>([]);
+  const [fsInfo, setFsInfo] = useState<FSInfo | null>(null);
   const [keysModalOpen, setKeysModalOpen] = useState(false);
+  const [dirPickerOpen, setDirPickerOpen] = useState(false);
   const [tierFilter, setTierFilter] = useState<"all" | "free" | "paid">("all");
   const [showSessionsPanel, setShowSessionsPanel] = useState(true);
   const [showWorkspacePanel, setShowWorkspacePanel] = useState(true);
@@ -120,14 +125,16 @@ export default function App() {
   }, []);
 
   const refreshMeta = useCallback(async () => {
-    const [reg, sessRes, keysRes] = await Promise.all([
+    const [reg, sessRes, keysRes, fsRes] = await Promise.all([
       api.getRegistry(),
       api.listSessions(),
       api.listKeys(),
+      api.fsInfo().catch(() => null),
     ]);
     setRegistry(reg);
     setSessions(sessRes.sessions);
     setKeys(keysRes.keys);
+    if (fsRes) setFsInfo(fsRes);
     return sessRes.sessions;
   }, []);
 
@@ -440,7 +447,7 @@ export default function App() {
     }
   };
 
-  const handleNewSession = async () => {
+  const createSessionInDir = async (workspacePath?: string) => {
     const preferredPool =
       tierFilter === "paid"
         ? paidModels
@@ -450,17 +457,23 @@ export default function App() {
             ? freeModels
             : (registry?.models ?? []);
     const defaultModel = preferredPool[0] ?? registry?.models[0];
+    const folderLabel = workspacePath
+      ? workspacePath.split(/[/\\]/).filter(Boolean).pop() || "Workspace"
+      : `Session ${sessions.length + 1}`;
     const res = await api.createSession({
-      title: `Session ${sessions.length + 1}`,
+      title: folderLabel,
       provider: defaultModel?.provider ?? "openrouter",
       model_id: defaultModel?.id ?? "google/gemma-4-31b-it:free",
       mode: "action",
       ponytail_level: "full",
       auto_approve: false,
+      workspace_path: workspacePath,
     });
     await refreshMeta();
     setActiveId(res.session.id);
   };
+
+  const handleNewSession = () => createSessionInDir();
 
   const handleDeleteSession = async (id: string) => {
     await api.deleteSession(id);
@@ -734,6 +747,18 @@ export default function App() {
             <Plus className="h-3.5 w-3.5" />
             New
           </Button>
+          {fsInfo?.allow_host_picker && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7"
+              onClick={() => setDirPickerOpen(true)}
+              title="Open a session in any local folder"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Open Folder</span>
+            </Button>
+          )}
 
           {activeSession && (
             <>
@@ -1031,8 +1056,16 @@ export default function App() {
             )}
           </div>
 
-          <div className="border-t border-zinc-800/80 px-3 py-2.5 text-[11px] text-zinc-500">
-            <div className="truncate">{user.email}</div>
+          <div className="space-y-1 border-t border-zinc-800/80 px-3 py-2.5 text-[11px] text-zinc-500">
+            <div className="truncate text-zinc-300">{user.email}</div>
+            {fsInfo?.user_workspaces_root && (
+              <div
+                className="truncate font-mono text-[10px] text-zinc-500"
+                title={fsInfo.user_workspaces_root}
+              >
+                {fsInfo.user_workspaces_root}
+              </div>
+            )}
           </div>
         </aside>
 
@@ -1367,10 +1400,21 @@ export default function App() {
               <p className="text-xs text-zinc-400">
                 Create a coding session to launch an isolated workspace and run tasks with Ask, Plan, or Action mode.
               </p>
-              <Button onClick={handleNewSession}>
-                <Plus className="h-3.5 w-3.5" />
-                New Session
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                <Button onClick={handleNewSession}>
+                  <Plus className="h-3.5 w-3.5" />
+                  New Session
+                </Button>
+                {fsInfo?.allow_host_picker && (
+                  <Button
+                    variant="outline"
+                    onClick={() => setDirPickerOpen(true)}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Open Folder
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1378,6 +1422,7 @@ export default function App() {
         <WorkspacePanel
           open={Boolean(activeSession && showWorkspacePanel)}
           sessionId={activeSession?.id ?? null}
+          workspacePath={activeSession?.workspace_path}
           files={files}
           selectedPath={selectedPath}
           fileContent={fileContent}
@@ -1392,6 +1437,13 @@ export default function App() {
         keys={keys}
         onClose={() => setKeysModalOpen(false)}
         onUpdated={() => refreshMeta().catch(() => {})}
+      />
+
+      <DirectoryPickerModal
+        open={dirPickerOpen}
+        fsInfo={fsInfo}
+        onClose={() => setDirPickerOpen(false)}
+        onSelectDirectory={(dirPath) => createSessionInDir(dirPath)}
       />
     </div>
   );

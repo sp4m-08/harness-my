@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,25 +23,38 @@ import (
 	"harness_custom/internal/auth"
 	"harness_custom/internal/config"
 	"harness_custom/internal/ratelimit"
+	"harness_custom/internal/sandbox"
 	"harness_custom/internal/store"
 	"harness_custom/internal/tools"
 )
 
+// RouterOptions customizes optional desktop/standalone server capabilities.
+type RouterOptions struct {
+	StaticFS      fs.FS
+	PickDirectory func(ctx context.Context) (string, error)
+}
+
 type Server struct {
 	cfg      config.Config
 	registry config.Registry
-	store    *store.Store
+	store    store.Repository
 	runtime  *SessionRuntime
 	broker   *Broker
+	opts     RouterOptions
 }
 
-func NewRouter(cfg config.Config, reg config.Registry, st *store.Store, rt *SessionRuntime, broker *Broker) *gin.Engine {
+func NewRouter(cfg config.Config, reg config.Registry, st store.Repository, rt *SessionRuntime, broker *Broker) *gin.Engine {
+	return NewRouterWithOptions(cfg, reg, st, rt, broker, RouterOptions{})
+}
+
+func NewRouterWithOptions(cfg config.Config, reg config.Registry, st store.Repository, rt *SessionRuntime, broker *Broker, opts RouterOptions) *gin.Engine {
 	s := &Server{
 		cfg:      cfg,
 		registry: reg,
 		store:    st,
 		runtime:  rt,
 		broker:   broker,
+		opts:     opts,
 	}
 
 	r := gin.New()
@@ -83,12 +97,20 @@ func NewRouter(cfg config.Config, reg config.Registry, st *store.Store, rt *Sess
 			protected.POST("/sessions/:id/approvals/:approvalId", s.decideApproval)
 			protected.GET("/sessions/:id/events", s.streamEvents)
 
+			protected.GET("/fs/info", s.fsInfo)
+			protected.GET("/fs/browse", s.browseFS)
+			protected.POST("/fs/pick-directory", s.pickDirectory)
+
 			protected.GET("/sessions/:id/files", s.listWorkspaceFiles)
 			protected.GET("/sessions/:id/files/content", s.readWorkspaceFile)
 			protected.GET("/sessions/:id/diff", s.workspaceDiff)
 			protected.GET("/sessions/:id/preview/file/*filepath", s.servePreviewFile)
 			protected.POST("/sessions/:id/preview/capture", s.captureGUIPreview)
 		}
+	}
+
+	if opts.StaticFS != nil {
+		r.NoRoute(s.serveEmbeddedSPA(opts.StaticFS))
 	}
 
 	return r
@@ -140,11 +162,11 @@ func (s *Server) setAuthCookie(c *gin.Context, token string) {
 }
 
 func (s *Server) health(c *gin.Context) {
-	if err := s.store.Pool.Ping(c.Request.Context()); err != nil {
+	if err := s.store.Ping(c.Request.Context()); err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "database": "unreachable"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "database": "connected"})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "database": "connected", "driver": s.cfg.DatabaseDriver})
 }
 
 func (s *Server) getRegistry(c *gin.Context) {
@@ -172,7 +194,8 @@ func (s *Server) register(c *gin.Context) {
 	}
 	user, err := s.store.CreateUser(c.Request.Context(), email, hash)
 	if err != nil {
-		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "23505") {
+		errLow := strings.ToLower(err.Error())
+		if errors.Is(err, store.ErrDuplicate) || strings.Contains(errLow, "duplicate") || strings.Contains(errLow, "unique") || strings.Contains(errLow, "23505") {
 			c.JSON(http.StatusConflict, gin.H{"error": "email already registered"})
 			return
 		}
@@ -290,6 +313,7 @@ func (s *Server) createSession(c *gin.Context) {
 		ReasoningEffort string `json:"reasoning_effort"`
 		PonytailLevel   string `json:"ponytail_level"`
 		AutoApprove     bool   `json:"auto_approve"`
+		WorkspacePath   string `json:"workspace_path"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON"})
@@ -327,16 +351,44 @@ func (s *Server) createSession(c *gin.Context) {
 		}
 	}
 
+	userID := c.GetString("userID")
 	sessionID := uuid.NewString()
-	wsPath := filepath.Join(s.cfg.WorkspacesRoot, sessionID)
-	if err := initWorkspace(wsPath); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create workspace"})
-		return
+	customWS := strings.TrimSpace(body.WorkspacePath)
+	var wsPath string
+	if customWS != "" {
+		if !s.cfg.AllowHostPicker {
+			c.JSON(http.StatusForbidden, gin.H{"error": "custom host directories are disabled in cloud mode"})
+			return
+		}
+		absWS, err := filepath.Abs(customWS)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workspace path"})
+			return
+		}
+		if absWS == filepath.Dir(absWS) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "cannot use filesystem root directly as a workspace"})
+			return
+		}
+		if info, statErr := os.Stat(absWS); statErr == nil && !info.IsDir() {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "workspace_path must be a directory"})
+			return
+		}
+		wsPath = absWS
+		if err := initWorkspace(wsPath, true); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to initialize selected workspace"})
+			return
+		}
+	} else {
+		wsPath = filepath.Join(s.userWorkspacesRoot(userID), safeDirSlug(body.Title, "session")+"-"+sessionID[:8])
+		if err := initWorkspace(wsPath, false); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create workspace"})
+			return
+		}
 	}
 
 	sess, err := s.store.CreateSession(c.Request.Context(), store.Session{
 		ID:              sessionID,
-		UserID:          c.GetString("userID"),
+		UserID:          userID,
 		Title:           body.Title,
 		Provider:        modelSpec.Provider,
 		ModelID:         modelSpec.ID,
@@ -742,6 +794,12 @@ func (s *Server) captureGUIPreview(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		return
 	}
+	if hs, ok := s.runtime.sandbox.(*sandbox.HybridSandbox); ok && !hs.IsDockerSession(sess.ID) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Python Xvfb GUI capture requires Docker with harness-sandbox:latest; HTML/JS web previews work natively without Docker.",
+		})
+		return
+	}
 	cmd := fmt.Sprintf(
 		"Xvfb :99 -screen 0 800x600x24 -nolisten tcp </dev/null >/tmp/xvfb.log 2>&1 & XPID=$!; sleep 1; DISPLAY=:99 python3 %q </dev/null >/tmp/gui.log 2>&1 & APID=$!; sleep 2; DISPLAY=:99 import -window root .preview.png </dev/null >/tmp/imp.log 2>&1; RC=$?; kill $APID $XPID 2>/dev/null || true; if [ $RC -ne 0 ]; then cat /tmp/gui.log /tmp/imp.log /tmp/xvfb.log; exit $RC; fi",
 		rel,
@@ -760,9 +818,12 @@ func (s *Server) captureGUIPreview(c *gin.Context) {
 	})
 }
 
-func initWorkspace(wsPath string) error {
+func initWorkspace(wsPath string, existingCustom bool) error {
 	if err := os.MkdirAll(wsPath, 0o755); err != nil {
 		return err
+	}
+	if existingCustom {
+		return nil
 	}
 	// Seed a tiny starter README if empty and initialize git for live diff view.
 	readme := filepath.Join(wsPath, "README.md")
@@ -777,4 +838,156 @@ func initWorkspace(wsPath string) error {
 		_ = exec.Command("git", "-C", wsPath, "commit", "-m", "init workspace").Run()
 	}
 	return nil
+}
+
+func (s *Server) userWorkspacesRoot(userID string) string {
+	return filepath.Join(s.cfg.WorkspacesRoot, "users", safeDirSlug(userID, "user"))
+}
+
+func safeDirSlug(raw, fallback string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else if r == ' ' || r == '-' || r == '_' {
+			b.WriteRune('-')
+		}
+		if b.Len() >= 28 {
+			break
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return fallback
+	}
+	return out
+}
+
+func (s *Server) fsInfo(c *gin.Context) {
+	root := s.userWorkspacesRoot(c.GetString("userID"))
+	_ = os.MkdirAll(root, 0o755)
+	c.JSON(http.StatusOK, gin.H{
+		"allow_host_picker":    s.cfg.AllowHostPicker,
+		"native_picker":        s.opts.PickDirectory != nil,
+		"user_workspaces_root": root,
+		"data_dir":             s.cfg.DataDir,
+		"database_driver":      s.cfg.DatabaseDriver,
+		"sandbox_mode":         s.cfg.SandboxMode,
+	})
+}
+
+func (s *Server) pickDirectory(c *gin.Context) {
+	if !s.cfg.AllowHostPicker {
+		c.JSON(http.StatusForbidden, gin.H{"error": "host directory picker disabled"})
+		return
+	}
+	if s.opts.PickDirectory == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"supported": false, "error": "native picker unavailable in browser mode"})
+		return
+	}
+	picked, err := s.opts.PickDirectory(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"supported": true, "path": picked})
+}
+
+func (s *Server) browseFS(c *gin.Context) {
+	if !s.cfg.AllowHostPicker {
+		c.JSON(http.StatusForbidden, gin.H{"error": "host filesystem browsing disabled"})
+		return
+	}
+	userRoot := s.userWorkspacesRoot(c.GetString("userID"))
+	_ = os.MkdirAll(userRoot, 0o755)
+
+	target := strings.TrimSpace(c.Query("path"))
+	if target == "" {
+		target = userRoot
+	}
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid path"})
+		return
+	}
+	info, err := os.Stat(abs)
+	if err != nil || !info.IsDir() {
+		c.JSON(http.StatusNotFound, gin.H{"error": "directory not found"})
+		return
+	}
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "cannot read directory"})
+		return
+	}
+
+	type dirEntry struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	dirs := make([]dirEntry, 0)
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		dirs = append(dirs, dirEntry{
+			Name: entry.Name(),
+			Path: filepath.Join(abs, entry.Name()),
+		})
+		if len(dirs) >= 200 {
+			break
+		}
+	}
+
+	parent := filepath.Dir(abs)
+	if parent == abs {
+		parent = ""
+	}
+
+	type shortcut struct {
+		Label string `json:"label"`
+		Path  string `json:"path"`
+	}
+	shortcuts := []shortcut{
+		{Label: "My Harness Workspaces", Path: userRoot},
+	}
+	if home, hErr := os.UserHomeDir(); hErr == nil && home != "" {
+		shortcuts = append(shortcuts, shortcut{Label: "Home", Path: home})
+		for _, sub := range []string{"Desktop", "Documents", "Projects"} {
+			cand := filepath.Join(home, sub)
+			if st, sErr := os.Stat(cand); sErr == nil && st.IsDir() {
+				shortcuts = append(shortcuts, shortcut{Label: sub, Path: cand})
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"current":   abs,
+		"parent":    parent,
+		"dirs":      dirs,
+		"shortcuts": shortcuts,
+	})
+}
+
+func (s *Server) serveEmbeddedSPA(staticFS fs.FS) gin.HandlerFunc {
+	fileServer := http.FileServer(http.FS(staticFS))
+	indexBytes, _ := fs.ReadFile(staticFS, "index.html")
+	return func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") || c.Request.URL.Path == "/api" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+			return
+		}
+		rel := strings.TrimPrefix(c.Request.URL.Path, "/")
+		if rel != "" {
+			if info, err := fs.Stat(staticFS, rel); err == nil && !info.IsDir() {
+				fileServer.ServeHTTP(c.Writer, c.Request)
+				return
+			}
+		}
+		if len(indexBytes) > 0 {
+			c.Data(http.StatusOK, "text/html; charset=utf-8", indexBytes)
+			return
+		}
+		c.String(http.StatusNotFound, "frontend bundle not found")
+	}
 }

@@ -44,6 +44,7 @@ export interface Session {
   reasoning_effort?: string;
   ponytail_level: "full" | "lite" | "ultra" | "off";
   auto_approve: boolean;
+  workspace_path?: string;
   status: string;
   summary?: string;
   created_at: string;
@@ -107,4 +108,20 @@ export interface WorkspaceFileNode {
   is_dir: boolean;
   size: number;
   mod_time?: number;
+}
+
+export interface FSInfo {
+  allow_host_picker: boolean;
+  native_picker: boolean;
+  user_workspaces_root: string;
+  data_dir: string;
+  database_driver: string;
+  sandbox_mode: string;
+}
+
+export interface FSBrowseResult {
+  current: string;
+  parent: string;
+  dirs: { name: string; path: string }[];
+  shortcuts: { label: string; path: string }[];
 }

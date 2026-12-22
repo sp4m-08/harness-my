@@ -10,7 +10,7 @@ import (
 	"harness_custom/internal/model"
 )
 
-var ErrNotFound = errors.New("record not found")
+var _ Repository = (*Store)(nil)
 
 type User struct {
 	ID           string    `json:"id"`
@@ -35,7 +35,7 @@ type Session struct {
 	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
 	PonytailLevel   string    `json:"ponytail_level"`
 	AutoApprove     bool      `json:"auto_approve"`
-	WorkspacePath   string    `json:"-"`
+	WorkspacePath   string    `json:"workspace_path"`
 	ContainerID     string    `json:"container_id,omitempty"`
 	Status          string    `json:"status"`
 	Summary         string    `json:"summary,omitempty"`
