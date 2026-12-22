@@ -71,6 +71,7 @@ func NewRouterWithOptions(cfg config.Config, reg config.Registry, st store.Repos
 	{
 		apiGroup.GET("/health", s.health)
 		apiGroup.GET("/registry", s.getRegistry)
+		apiGroup.GET("/download/desktop", s.downloadDesktop)
 
 		authGroup := apiGroup.Group("/auth")
 		authGroup.Use(authLimiter.Middleware(func(c *gin.Context) string { return "ip:" + c.ClientIP() }))
@@ -229,7 +230,36 @@ func (s *Server) health(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"ok": false, "database": "unreachable"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "database": "connected", "driver": s.cfg.DatabaseDriver})
+	_, hasDesktop := findDesktopBinary()
+	c.JSON(http.StatusOK, gin.H{
+		"ok":               true,
+		"database":         "connected",
+		"driver":           s.cfg.DatabaseDriver,
+		"desktop_download": hasDesktop,
+	})
+}
+
+func findDesktopBinary() (string, bool) {
+	for _, candidate := range []string{
+		filepath.Join("bin", "AgentHarness.exe"),
+		filepath.Join("..", "bin", "AgentHarness.exe"),
+		filepath.Join("bin", "AgentHarness"),
+		filepath.Join("..", "bin", "AgentHarness"),
+	} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+func (s *Server) downloadDesktop(c *gin.Context) {
+	binPath, ok := findDesktopBinary()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "desktop binary not present on this server"})
+		return
+	}
+	c.FileAttachment(binPath, filepath.Base(binPath))
 }
 
 func (s *Server) getRegistry(c *gin.Context) {

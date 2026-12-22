@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
+  ArrowRight,
   Bot,
   Brain,
   Check,
+  Copy,
+  Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
@@ -73,6 +77,9 @@ export default function App() {
   const [localMode, setLocalMode] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [localModalOpen, setLocalModalOpen] = useState(false);
+  const [desktopAvailable, setDesktopAvailable] = useState(false);
+  const [copiedCloneCmd, setCopiedCloneCmd] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -579,13 +586,24 @@ export default function App() {
       : agentVisualState;
 
   useEffect(() => {
-    if (!authModalOpen) return;
+    if (!authModalOpen && !localModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAuthModalOpen(false);
+      if (e.key === "Escape") {
+        setAuthModalOpen(false);
+        setLocalModalOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [authModalOpen]);
+  }, [authModalOpen, localModalOpen]);
+
+  useEffect(() => {
+    if (!localModalOpen) return;
+    fetch("/api/health")
+      .then((r) => r.json())
+      .then((d) => setDesktopAvailable(Boolean(d?.desktop_download)))
+      .catch(() => setDesktopAvailable(false));
+  }, [localModalOpen]);
 
   if (!authChecked) {
     return (
@@ -596,11 +614,15 @@ export default function App() {
   }
 
   if (!user) {
+    const buildCmd =
+      "git clone https://github.com/sp4m-08/harness-my.git && cd harness-my && npm install && npm run build:desktop";
     return (
-      <div className="relative min-h-screen w-full overflow-hidden bg-black">
-        <ParticleAgent state="idle" className="absolute inset-0" />
+      <div className="relative flex min-h-screen w-full flex-col items-center justify-between overflow-hidden bg-black px-4 pb-10 pt-4">
+        <div className="relative min-h-[420px] w-full flex-1">
+          <ParticleAgent state="idle" className="absolute inset-0" />
+        </div>
 
-        <div className="absolute right-5 top-5 z-20">
+        <div className="relative z-20 flex flex-wrap items-center justify-center gap-3 pt-2">
           <Button
             type="button"
             variant="outline"
@@ -608,9 +630,17 @@ export default function App() {
               setAuthError(null);
               setAuthModalOpen(true);
             }}
-            className="h-9 rounded-full border-zinc-800/90 bg-zinc-950/75 px-4 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur-md hover:border-zinc-700 hover:bg-zinc-900/90"
+            className="h-10 rounded-full border-zinc-800/90 bg-zinc-950/80 px-5 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur-md hover:border-zinc-700 hover:bg-zinc-900"
           >
             Login / Sign up
+          </Button>
+          <Button
+            type="button"
+            onClick={() => setLocalModalOpen(true)}
+            className="h-10 rounded-full bg-white px-5 text-xs font-medium text-zinc-950 shadow-lg transition-colors hover:bg-zinc-200"
+          >
+            Try it locally
+            <ArrowRight className="h-3.5 w-3.5" />
           </Button>
         </div>
 
@@ -674,6 +704,93 @@ export default function App() {
                 ? "Need an account? Register"
                 : "Already have an account? Sign in"}
             </button>
+          </div>
+        </div>
+
+        <div
+          data-open={localModalOpen}
+          aria-hidden={!localModalOpen}
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setLocalModalOpen(false);
+          }}
+        >
+          <div className="modal-surface w-full max-w-md rounded-2xl border border-zinc-800/90 bg-zinc-950/95 p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bot className="h-5 w-5 text-zinc-100" />
+                <h2 className="text-base font-semibold">Run Agent Harness Locally</h2>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close local download modal"
+                onClick={() => setLocalModalOpen(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <p className="mb-4 text-xs leading-relaxed text-zinc-400">
+              Run completely offline with embedded SQLite, zero sign-up required, per-user workspace directories, and Docker or native shell execution.
+            </p>
+
+            <div className="space-y-2.5">
+              {desktopAvailable && (
+                <a
+                  href="/api/download/desktop"
+                  download="AgentHarness.exe"
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-white px-4 text-xs font-medium text-zinc-950 transition-colors hover:bg-zinc-200"
+                >
+                  <Download className="h-4 w-4" />
+                  Download AgentHarness.exe (Windows)
+                </a>
+              )}
+              <a
+                href="https://github.com/sp4m-08/harness-my/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cn(
+                  "inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-medium transition-colors",
+                  desktopAvailable
+                    ? "border border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+                    : "bg-white text-zinc-950 hover:bg-zinc-200",
+                )}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                View Releases on GitHub
+              </a>
+            </div>
+
+            <div className="mt-4 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Or build desktop app from source</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(buildCmd);
+                    setCopiedCloneCmd(true);
+                    window.setTimeout(() => setCopiedCloneCmd(false), 1500);
+                  }}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-zinc-300 hover:bg-zinc-800"
+                >
+                  {copiedCloneCmd ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-400" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      Copy
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="overflow-x-auto rounded-xl border border-zinc-800 bg-black/70 p-2.5 font-mono text-[11px] text-zinc-300">
+                {buildCmd}
+              </pre>
+            </div>
           </div>
         </div>
       </div>
