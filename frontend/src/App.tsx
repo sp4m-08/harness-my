@@ -68,6 +68,7 @@ const STARTER_PROMPTS = [
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -429,6 +430,7 @@ export default function App() {
           ? await api.register(email, password)
           : await api.login(email, password);
       setUser(res.user);
+      setAuthModalOpen(false);
       const list = await refreshMeta();
       setActiveId(list[0]?.id || null);
     } catch (err) {
@@ -561,6 +563,15 @@ export default function App() {
       ? "listening"
       : agentVisualState;
 
+  useEffect(() => {
+    if (!authModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAuthModalOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [authModalOpen]);
+
   if (!authChecked) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-zinc-950 text-xs text-zinc-400">
@@ -571,48 +582,84 @@ export default function App() {
 
   if (!user) {
     return (
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-black p-4">
-        <ParticleAgent state="idle" className="absolute inset-0 opacity-75" />
-        <div className="relative z-10 w-full max-w-sm rounded-2xl border border-zinc-800/90 bg-zinc-950/85 p-6 backdrop-blur-xl">
-          <div className="mb-4 flex items-center gap-2">
-            <Bot className="h-5 w-5 text-zinc-100" />
-            <h1 className="text-base font-semibold">Custom Agent Harness</h1>
-          </div>
-          <p className="mb-4 text-xs text-zinc-400">
-            Isolated coding workspaces with modes, approvals, and encrypted BYOK keys.
-          </p>
-          <form onSubmit={handleAuth} className="space-y-3">
-            <Input
-              type="email"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <Input
-              type="password"
-              placeholder="Password (min 8 characters)"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={8}
-            />
-            {authError && <div className="text-xs text-red-400">{authError}</div>}
-            <Button type="submit" className="w-full">
-              {authMode === "login" ? "Sign In" : "Create Account"}
-            </Button>
-          </form>
-          <button
+      <div className="relative min-h-screen w-full overflow-hidden bg-black">
+        <ParticleAgent state="idle" className="absolute inset-0" />
+
+        <div className="absolute right-5 top-5 z-20">
+          <Button
             type="button"
-            onClick={() =>
-              setAuthMode((m) => (m === "login" ? "register" : "login"))
-            }
-            className="mt-4 w-full text-center text-xs text-zinc-400 hover:text-zinc-200"
+            variant="outline"
+            onClick={() => {
+              setAuthError(null);
+              setAuthModalOpen(true);
+            }}
+            className="h-9 rounded-full border-zinc-800/90 bg-zinc-950/75 px-4 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur-md hover:border-zinc-700 hover:bg-zinc-900/90"
           >
-            {authMode === "login"
-              ? "Need an account? Register"
-              : "Already have an account? Sign in"}
-          </button>
+            Login / Sign up
+          </Button>
+        </div>
+
+        <div
+          data-open={authModalOpen}
+          aria-hidden={!authModalOpen}
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setAuthModalOpen(false);
+          }}
+        >
+          <div className="modal-surface w-full max-w-sm rounded-2xl border border-zinc-800/90 bg-zinc-950/95 p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bot className="h-5 w-5 text-zinc-100" />
+                <h1 className="text-base font-semibold">Custom Agent Harness</h1>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close authentication modal"
+                onClick={() => setAuthModalOpen(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <p className="mb-4 text-xs text-zinc-400">
+              Isolated coding workspaces with modes, approvals, and encrypted BYOK keys.
+            </p>
+            <form onSubmit={handleAuth} className="space-y-3">
+              <Input
+                type="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                autoFocus={authModalOpen}
+              />
+              <Input
+                type="password"
+                placeholder="Password (min 8 characters)"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={8}
+              />
+              {authError && <div className="text-xs text-red-400">{authError}</div>}
+              <Button type="submit" className="w-full">
+                {authMode === "login" ? "Sign In" : "Create Account"}
+              </Button>
+            </form>
+            <button
+              type="button"
+              onClick={() =>
+                setAuthMode((m) => (m === "login" ? "register" : "login"))
+              }
+              className="mt-4 w-full text-center text-xs text-zinc-400 hover:text-zinc-200"
+            >
+              {authMode === "login"
+                ? "Need an account? Register"
+                : "Already have an account? Sign in"}
+            </button>
+          </div>
         </div>
       </div>
     );
