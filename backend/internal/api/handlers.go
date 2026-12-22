@@ -739,7 +739,7 @@ func (s *Server) captureGUIPreview(c *gin.Context) {
 		return
 	}
 	cmd := fmt.Sprintf(
-		"Xvfb :99 -screen 0 800x600x24 -nolisten tcp >/tmp/xvfb.log 2>&1 & XPID=$!; sleep 1; DISPLAY=:99 python3 %q >/tmp/gui.log 2>&1 & APID=$!; sleep 2; DISPLAY=:99 import -window root .preview.png 2>/tmp/imp.log; RC=$?; kill $APID $XPID 2>/dev/null || true; if [ $RC -ne 0 ]; then cat /tmp/gui.log /tmp/imp.log /tmp/xvfb.log; exit $RC; fi",
+		"Xvfb :99 -screen 0 800x600x24 -nolisten tcp </dev/null >/tmp/xvfb.log 2>&1 & XPID=$!; sleep 1; DISPLAY=:99 python3 %q </dev/null >/tmp/gui.log 2>&1 & APID=$!; sleep 2; DISPLAY=:99 import -window root .preview.png </dev/null >/tmp/imp.log 2>&1; RC=$?; kill $APID $XPID 2>/dev/null || true; if [ $RC -ne 0 ]; then cat /tmp/gui.log /tmp/imp.log /tmp/xvfb.log; exit $RC; fi",
 		rel,
 	)
 	res, err := s.runtime.sandbox.Exec(c.Request.Context(), sess.ID, cmd, 15*time.Second)

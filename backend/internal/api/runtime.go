@@ -194,7 +194,7 @@ func (r *SessionRuntime) executeRun(ctx context.Context, sess store.Session, pro
 		Sink:            sink,
 		Gate:            gate,
 		MaxSteps:        20,
-		RunTimeout:      5 * time.Minute,
+		RunTimeout:      10 * time.Minute,
 		ExistingSummary: sess.Summary,
 	}, history, prompt)
 
