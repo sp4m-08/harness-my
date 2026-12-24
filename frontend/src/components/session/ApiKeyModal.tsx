@@ -32,6 +32,7 @@ export function ApiKeyModal({
   const [baseURL, setBaseURL] = useState("https://openrouter.ai/api/v1");
   const [apiFormat, setApiFormat] = useState<"openai" | "anthropic">("openai");
   const [apiKey, setApiKey] = useState("");
+  const [customModelProvider, setCustomModelProvider] = useState("");
   const [customModel, setCustomModel] = useState("");
   const [saving, setSaving] = useState(false);
   const [loadingModelsFor, setLoadingModelsFor] = useState<string | null>(null);
@@ -47,6 +48,16 @@ export function ApiKeyModal({
     ? customProvider.trim().toLowerCase()
     : selectedPreset;
 
+  const effectiveCustomModelProvider =
+    keys.some((k) => k.provider === customModelProvider)
+      ? customModelProvider
+      : keys.some((k) => k.provider === effectiveProvider)
+        ? effectiveProvider
+        : (keys[0]?.provider ?? "");
+
+  const matchingCustomPreset = isCustom
+    ? presets.find((p) => p.id === customProvider.trim().toLowerCase())
+    : undefined;
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -135,6 +146,12 @@ export function ApiKeyModal({
         <p className="mb-3 text-xs text-zinc-400">
           Add any provider key (OpenRouter, OpenAI, Anthropic, OpenCode Zen, Gemini, Groq, Freebuff, Ollama, or any custom endpoint). Keys are encrypted with AES-256-GCM at rest.
         </p>
+
+        {error && (
+          <div className="mb-3 rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+            {error}
+          </div>
+        )}
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
           <div className="space-y-2">
@@ -255,8 +272,8 @@ export function ApiKeyModal({
               <div className="flex gap-2">
                 <DropdownSelect
                   ariaLabel="Saved provider"
-                  value={keys.some((k) => k.provider === effectiveProvider) ? effectiveProvider : keys[0].provider}
-                  onChange={(val) => setSelectedPreset(val)}
+                  value={effectiveCustomModelProvider}
+                  onChange={(val) => setCustomModelProvider(val)}
                   options={keys.map((k) => ({ value: k.provider, label: k.provider }))}
                   className="w-36 shrink-0"
                   menuClassName="w-44"
@@ -271,12 +288,9 @@ export function ApiKeyModal({
                   type="button"
                   size="sm"
                   className="h-7 shrink-0"
-                  disabled={!customModel.trim()}
+                  disabled={!customModel.trim() || !effectiveCustomModelProvider}
                   onClick={() => {
-                    const p = keys.some((k) => k.provider === effectiveProvider)
-                      ? effectiveProvider
-                      : keys[0].provider;
-                    onUseModel(p, customModel.trim());
+                    onUseModel(effectiveCustomModelProvider, customModel.trim());
                     setCustomModel("");
                     onClose();
                   }}
@@ -324,7 +338,17 @@ export function ApiKeyModal({
                 </label>
                 <Input
                   value={customProvider}
-                  onChange={(e) => setCustomProvider(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomProvider(val);
+                    const matched = presets.find(
+                      (p) => p.id === val.trim().toLowerCase(),
+                    );
+                    if (matched && !baseURL.trim()) {
+                      setBaseURL(matched.default_base_url);
+                      setApiFormat(matched.api_format);
+                    }
+                  }}
                   placeholder="e.g. freebuff, opencode, mistral, my-proxy"
                   required
                 />
@@ -342,6 +366,23 @@ export function ApiKeyModal({
                 required
                 className="font-mono text-xs"
               />
+              {matchingCustomPreset &&
+                baseURL.trim().replace(/\/+$/, "") !==
+                  matchingCustomPreset.default_base_url && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBaseURL(matchingCustomPreset.default_base_url);
+                      setApiFormat(matchingCustomPreset.api_format);
+                    }}
+                    className="mt-1 text-[11px] text-zinc-400 underline decoration-zinc-600 underline-offset-2 hover:text-zinc-200"
+                  >
+                    Use {matchingCustomPreset.name} API endpoint:{" "}
+                    <span className="font-mono">
+                      {matchingCustomPreset.default_base_url}
+                    </span>
+                  </button>
+                )}
             </div>
 
             <div>
@@ -355,7 +396,6 @@ export function ApiKeyModal({
               />
             </div>
 
-            {error && <div className="text-xs text-red-400">{error}</div>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>
                 Close

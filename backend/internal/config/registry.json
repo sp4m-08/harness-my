@@ -137,7 +137,28 @@
       "tier": "free",
       "context_window": 200000,
       "supports_tools": true,
-      "supports_reasoning": false
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "mimo-v2.6-flash-free",
+      "provider": "opencode",
+      "display_name": "MiMo V2.6 Flash Free (OpenCode Zen)",
+      "tier": "free",
+      "context_window": 200000,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
+    },
+    {
+      "id": "deepseek-v4.1-flash-free",
+      "provider": "opencode",
+      "display_name": "DeepSeek V4.1 Flash Free (OpenCode Zen)",
+      "tier": "free",
+      "context_window": 131072,
+      "supports_tools": true,
+      "supports_reasoning": true,
+      "reasoning_efforts": ["low", "medium", "high"]
     },
     {
       "id": "gemini-2.5-flash",
