@@ -44,13 +44,29 @@ export const api = {
   logout: () => req<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
   listKeys: () => req<{ keys: APIKeyMeta[] }>("/api/keys"),
-  upsertKey: (provider: string, api_key: string) =>
-    req<{ provider: string; key_hint: string }>("/api/keys", {
+  upsertKey: (
+    provider: string,
+    api_key: string,
+    base_url?: string,
+    api_format?: string,
+  ) =>
+    req<{
+      provider: string;
+      base_url: string;
+      api_format: string;
+      key_hint: string;
+    }>("/api/keys", {
       method: "PUT",
-      body: JSON.stringify({ provider, api_key }),
+      body: JSON.stringify({ provider, api_key, base_url, api_format }),
     }),
   deleteKey: (provider: string) =>
-    req<{ ok: boolean }>(`/api/keys/${provider}`, { method: "DELETE" }),
+    req<{ ok: boolean }>(`/api/keys/${encodeURIComponent(provider)}`, {
+      method: "DELETE",
+    }),
+  listProviderModels: (provider: string) =>
+    req<{ provider: string; models: string[] }>(
+      `/api/keys/${encodeURIComponent(provider)}/models`,
+    ),
 
   listSessions: () => req<{ sessions: Session[] }>("/api/sessions"),
   createSession: (payload: Partial<Session>) =>

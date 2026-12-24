@@ -118,29 +118,18 @@ func (r *SessionRuntime) StartRun(sess store.Session, prompt string) error {
 func (r *SessionRuntime) executeRun(ctx context.Context, sess store.Session, prompt string) {
 	persistCtx := context.Background()
 
-	modelSpec, ok := r.registry.FindModel(sess.Provider, sess.ModelID)
-	if !ok {
-		r.broker.Publish(sess.ID, agent.AgentEvent{Type: "error", Data: map[string]any{"message": "unknown model"}})
-		_ = r.store.UpdateSessionStatus(persistCtx, sess.ID, "error", "")
-		return
-	}
+	modelSpec := r.registry.ResolveModel(sess.Provider, sess.ModelID)
 	modeSpec, ok := r.registry.FindMode(sess.Mode)
 	if !ok {
 		r.broker.Publish(sess.ID, agent.AgentEvent{Type: "error", Data: map[string]any{"message": "unknown mode"}})
 		_ = r.store.UpdateSessionStatus(persistCtx, sess.ID, "error", "")
 		return
 	}
-	provider, ok := r.providers[sess.Provider]
-	if !ok {
-		r.broker.Publish(sess.ID, agent.AgentEvent{Type: "error", Data: map[string]any{"message": "provider not configured"}})
-		_ = r.store.UpdateSessionStatus(persistCtx, sess.ID, "error", "")
-		return
-	}
 
-	// Decrypt user's API key (or use server local env key if absent only when user hasn't added one? No: strict BYOK!).
-	ciphertext, nonce, err := r.store.GetEncryptedAPIKey(persistCtx, sess.UserID, sess.Provider)
+	// Decrypt user's API key & resolve dynamic provider endpoint (OpenRouter, OpenAI, Anthropic, OpenCode, Freebuff, custom).
+	ciphertext, nonce, baseURL, apiFormat, err := r.store.GetEncryptedAPIKey(persistCtx, sess.UserID, sess.Provider)
 	if err != nil {
-		msg := fmt.Sprintf("no API key saved for provider %q; please add your key in Settings", sess.Provider)
+		msg := fmt.Sprintf("no API key saved for provider %q; please add your key in Keys", sess.Provider)
 		r.broker.Publish(sess.ID, agent.AgentEvent{Type: "error", Data: map[string]any{"message": msg, "retryable": false}})
 		r.broker.Publish(sess.ID, agent.AgentEvent{Type: "done", Data: map[string]any{"stop_reason": "missing_api_key"}})
 		_ = r.store.UpdateSessionStatus(persistCtx, sess.ID, "error", "")
@@ -149,6 +138,12 @@ func (r *SessionRuntime) executeRun(ctx context.Context, sess store.Session, pro
 	apiKey, err := auth.DecryptAPIKey(r.cfg.EncryptionKey, ciphertext, nonce)
 	if err != nil {
 		r.broker.Publish(sess.ID, agent.AgentEvent{Type: "error", Data: map[string]any{"message": "failed to decrypt saved API key"}})
+		_ = r.store.UpdateSessionStatus(persistCtx, sess.ID, "error", "")
+		return
+	}
+	provider := r.resolveProvider(sess.Provider, baseURL, apiFormat)
+	if provider == nil {
+		r.broker.Publish(sess.ID, agent.AgentEvent{Type: "error", Data: map[string]any{"message": "provider endpoint not configured"}})
 		_ = r.store.UpdateSessionStatus(persistCtx, sess.ID, "error", "")
 		return
 	}
@@ -327,4 +322,15 @@ func (g *runtimeGate) waitForDecision(ctx context.Context, approvalType string, 
 		_ = g.rt.store.UpdateSessionStatus(persistCtx, g.sessionID, "running", "")
 		return approved, nil
 	}
+}
+
+func (r *SessionRuntime) resolveProvider(providerID, baseURL, apiFormat string) model.Provider {
+	resolvedURL, resolvedFmt := model.ResolveProviderDefaults(providerID, baseURL, apiFormat)
+	if resolvedFmt == "anthropic" {
+		return model.NewAnthropicProvider(resolvedURL)
+	}
+	if resolvedURL != "" {
+		return model.NewCustomOpenAICompatProvider(providerID, resolvedURL)
+	}
+	return r.providers[providerID]
 }

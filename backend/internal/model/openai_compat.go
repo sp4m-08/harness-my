@@ -40,13 +40,18 @@ func NewOpenRouterProvider(baseURL string) *OpenAICompatProvider {
 
 // NewOpenAIProvider returns a Provider targeting an OpenAI-compatible chat completions API.
 func NewOpenAIProvider(baseURL string) *OpenAICompatProvider {
+	return NewCustomOpenAICompatProvider("openai", baseURL)
+}
+
+// NewCustomOpenAICompatProvider returns a Provider targeting any OpenAI-compatible endpoint.
+func NewCustomOpenAICompatProvider(name, baseURL string) *OpenAICompatProvider {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = "https://api.openai.com/v1"
 	}
 	return &OpenAICompatProvider{
-		name:         "openai",
+		name:         name,
 		baseURL:      strings.TrimRight(baseURL, "/"),
-		isOpenRouter: false,
+		isOpenRouter: name == "openrouter" || strings.Contains(strings.ToLower(baseURL), "openrouter.ai"),
 		client:       &http.Client{Timeout: 0},
 	}
 }

@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS api_keys (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     provider TEXT NOT NULL,
+    base_url TEXT NOT NULL DEFAULT '',
+    api_format TEXT NOT NULL DEFAULT 'openai',
     encrypted_key BLOB NOT NULL,
     nonce BLOB NOT NULL,
     key_hint TEXT NOT NULL,

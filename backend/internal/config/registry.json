@@ -97,8 +97,62 @@
     {
       "id": "gpt-4o-mini",
       "provider": "openai",
-      "display_name": "GPT-4o Mini (OpenAI-Compatible)",
+      "display_name": "GPT-4o Mini (OpenAI)",
       "tier": "paid",
+      "context_window": 128000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "gpt-4o",
+      "provider": "openai",
+      "display_name": "GPT-4o (OpenAI)",
+      "tier": "paid",
+      "context_window": 128000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "claude-sonnet-4-20250514",
+      "provider": "anthropic",
+      "display_name": "Claude Sonnet 4 (Anthropic)",
+      "tier": "paid",
+      "context_window": 200000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "claude-3-5-haiku-latest",
+      "provider": "anthropic",
+      "display_name": "Claude 3.5 Haiku (Anthropic)",
+      "tier": "paid",
+      "context_window": 200000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "big-pickle",
+      "provider": "opencode",
+      "display_name": "Big Pickle (OpenCode Zen)",
+      "tier": "free",
+      "context_window": 200000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "provider": "gemini",
+      "display_name": "Gemini 2.5 Flash (Google)",
+      "tier": "free",
+      "context_window": 1000000,
+      "supports_tools": true,
+      "supports_reasoning": false
+    },
+    {
+      "id": "llama-3.3-70b-versatile",
+      "provider": "groq",
+      "display_name": "Llama 3.3 70B (Groq)",
+      "tier": "free",
       "context_window": 128000,
       "supports_tools": true,
       "supports_reasoning": false

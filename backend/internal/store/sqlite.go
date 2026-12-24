@@ -59,6 +59,16 @@ func OpenSQLite(ctx context.Context, dbPath string) (*SQLiteStore, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply sqlite schema: %w", err)
 	}
+	// Safely migrate pre-existing local SQLite databases missing provider config columns.
+	for _, stmt := range []string{
+		"ALTER TABLE api_keys ADD COLUMN base_url TEXT NOT NULL DEFAULT '';",
+		"ALTER TABLE api_keys ADD COLUMN api_format TEXT NOT NULL DEFAULT 'openai';",
+	} {
+		if _, mErr := db.ExecContext(ctx, stmt); mErr != nil && !strings.Contains(strings.ToLower(mErr.Error()), "duplicate column") {
+			_ = db.Close()
+			return nil, fmt.Errorf("migrate sqlite api_keys: %w", mErr)
+		}
+	}
 	return &SQLiteStore{db: db}, nil
 }
 
@@ -131,23 +141,28 @@ func (s *SQLiteStore) GetUserByID(ctx context.Context, id string) (User, error) 
 	return u, err
 }
 
-func (s *SQLiteStore) UpsertAPIKey(ctx context.Context, userID, provider string, ciphertext, nonce []byte, hint string) error {
+func (s *SQLiteStore) UpsertAPIKey(ctx context.Context, userID, provider string, ciphertext, nonce []byte, hint, baseURL, apiFormat string) error {
+	if apiFormat == "" {
+		apiFormat = "openai"
+	}
 	ts := nowStr()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO api_keys (id, user_id, provider, encrypted_key, nonce, key_hint, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO api_keys (id, user_id, provider, base_url, api_format, encrypted_key, nonce, key_hint, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, provider)
-		DO UPDATE SET encrypted_key = excluded.encrypted_key,
+		DO UPDATE SET base_url = excluded.base_url,
+		              api_format = excluded.api_format,
+		              encrypted_key = excluded.encrypted_key,
 		              nonce = excluded.nonce,
 		              key_hint = excluded.key_hint,
 		              updated_at = excluded.updated_at
-	`, uuid.NewString(), userID, provider, ciphertext, nonce, hint, ts, ts)
+	`, uuid.NewString(), userID, provider, baseURL, apiFormat, ciphertext, nonce, hint, ts, ts)
 	return err
 }
 
 func (s *SQLiteStore) ListAPIKeyMeta(ctx context.Context, userID string) ([]APIKeyMeta, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT provider, key_hint, updated_at
+		SELECT provider, COALESCE(base_url, ''), COALESCE(NULLIF(api_format, ''), 'openai'), key_hint, updated_at
 		FROM api_keys
 		WHERE user_id = ?
 		ORDER BY provider ASC
@@ -161,7 +176,7 @@ func (s *SQLiteStore) ListAPIKeyMeta(ctx context.Context, userID string) ([]APIK
 	for rows.Next() {
 		var m APIKeyMeta
 		var ts string
-		if err := rows.Scan(&m.Provider, &m.KeyHint, &ts); err != nil {
+		if err := rows.Scan(&m.Provider, &m.BaseURL, &m.APIFormat, &m.KeyHint, &ts); err != nil {
 			return nil, err
 		}
 		m.UpdatedAt = parseTS(ts)
@@ -170,16 +185,16 @@ func (s *SQLiteStore) ListAPIKeyMeta(ctx context.Context, userID string) ([]APIK
 	return out, rows.Err()
 }
 
-func (s *SQLiteStore) GetEncryptedAPIKey(ctx context.Context, userID, provider string) (ciphertext, nonce []byte, err error) {
+func (s *SQLiteStore) GetEncryptedAPIKey(ctx context.Context, userID, provider string) (ciphertext, nonce []byte, baseURL, apiFormat string, err error) {
 	err = s.db.QueryRowContext(ctx, `
-		SELECT encrypted_key, nonce
+		SELECT encrypted_key, nonce, COALESCE(base_url, ''), COALESCE(NULLIF(api_format, ''), 'openai')
 		FROM api_keys
 		WHERE user_id = ? AND provider = ?
-	`, userID, provider).Scan(&ciphertext, &nonce)
+	`, userID, provider).Scan(&ciphertext, &nonce, &baseURL, &apiFormat)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, ErrNotFound
+		return nil, nil, "", "", ErrNotFound
 	}
-	return ciphertext, nonce, err
+	return ciphertext, nonce, baseURL, apiFormat, err
 }
 
 func (s *SQLiteStore) DeleteAPIKey(ctx context.Context, userID, provider string) error {

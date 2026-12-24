@@ -25,6 +25,7 @@ import (
 	"harness_custom/internal/agent"
 	"harness_custom/internal/auth"
 	"harness_custom/internal/config"
+	"harness_custom/internal/model"
 	"harness_custom/internal/ratelimit"
 	"harness_custom/internal/sandbox"
 	"harness_custom/internal/store"
@@ -89,6 +90,7 @@ func NewRouterWithOptions(cfg config.Config, reg config.Registry, st store.Repos
 			protected.GET("/keys", s.listKeys)
 			protected.PUT("/keys", s.upsertKey)
 			protected.DELETE("/keys/:provider", s.deleteKey)
+			protected.GET("/keys/:provider/models", s.listProviderModels)
 
 			protected.GET("/sessions", s.listSessions)
 			protected.POST("/sessions", s.createSession)
@@ -263,7 +265,11 @@ func (s *Server) downloadDesktop(c *gin.Context) {
 }
 
 func (s *Server) getRegistry(c *gin.Context) {
-	c.JSON(http.StatusOK, s.registry)
+	c.JSON(http.StatusOK, gin.H{
+		"models":    s.registry.Models,
+		"modes":     s.registry.Modes,
+		"providers": model.BuiltinPresets,
+	})
 }
 
 func (s *Server) register(c *gin.Context) {
@@ -355,32 +361,97 @@ func (s *Server) listKeys(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"keys": keys})
 }
 
+func normalizeProviderID(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			b.WriteRune(r)
+		}
+		if b.Len() >= 48 {
+			break
+		}
+	}
+	return b.String()
+}
+
 func (s *Server) upsertKey(c *gin.Context) {
 	var body struct {
-		Provider string `json:"provider"`
-		APIKey   string `json:"api_key"`
+		Provider  string `json:"provider"`
+		APIKey    string `json:"api_key"`
+		BaseURL   string `json:"base_url"`
+		APIFormat string `json:"api_format"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON"})
 		return
 	}
-	provider := strings.TrimSpace(body.Provider)
+	provider := normalizeProviderID(body.Provider)
 	rawKey := strings.TrimSpace(body.APIKey)
-	if (provider != "openrouter" && provider != "openai") || rawKey == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "supported provider and non-empty api_key required"})
+	if provider == "" || rawKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provider name and non-empty api_key required"})
 		return
 	}
+
+	resolvedURL, resolvedFormat := model.ResolveProviderDefaults(provider, body.BaseURL, body.APIFormat)
+	if resolvedURL == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "base_url is required for custom providers"})
+		return
+	}
+	validatedURL, vErr := model.ValidateBaseURL(resolvedURL, s.cfg.AllowHostPicker)
+	if vErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": vErr.Error()})
+		return
+	}
+
 	ct, nonce, err := auth.EncryptAPIKey(s.cfg.EncryptionKey, rawKey)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption failed"})
 		return
 	}
 	hint := auth.KeyHint(rawKey)
-	if err := s.store.UpsertAPIKey(c.Request.Context(), c.GetString("userID"), provider, ct, nonce, hint); err != nil {
+	if err := s.store.UpsertAPIKey(c.Request.Context(), c.GetString("userID"), provider, ct, nonce, hint, validatedURL, resolvedFormat); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to store key"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"provider": provider, "key_hint": hint})
+	c.JSON(http.StatusOK, gin.H{
+		"provider":   provider,
+		"base_url":   validatedURL,
+		"api_format": resolvedFormat,
+		"key_hint":   hint,
+	})
+}
+
+func (s *Server) listProviderModels(c *gin.Context) {
+	provider := normalizeProviderID(c.Param("provider"))
+	if provider == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid provider"})
+		return
+	}
+	ct, nonce, baseURL, apiFormat, err := s.store.GetEncryptedAPIKey(c.Request.Context(), c.GetString("userID"), provider)
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no API key saved for this provider"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load API key"})
+		return
+	}
+	apiKey, err := auth.DecryptAPIKey(s.cfg.EncryptionKey, ct, nonce)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to decrypt API key"})
+		return
+	}
+	resolvedURL, resolvedFmt := model.ResolveProviderDefaults(provider, baseURL, apiFormat)
+	if resolvedURL == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provider has no base_url configured"})
+		return
+	}
+	modelsList, err := model.FetchModels(c.Request.Context(), resolvedURL, apiKey, resolvedFmt)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch models: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"provider": provider, "models": modelsList})
 }
 
 func (s *Server) deleteKey(c *gin.Context) {
@@ -429,11 +500,13 @@ func (s *Server) createSession(c *gin.Context) {
 	}
 	ponytail := validatePonytail(body.PonytailLevel)
 
-	modelSpec, ok := s.registry.FindModel(body.Provider, body.ModelID)
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported model or provider"})
+	provider := normalizeProviderID(body.Provider)
+	modelID := strings.TrimSpace(body.ModelID)
+	if provider == "" || modelID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provider and model_id are required"})
 		return
 	}
+	modelSpec := s.registry.ResolveModel(provider, modelID)
 	if _, ok := s.registry.FindMode(body.Mode); !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported mode"})
 		return
@@ -581,11 +654,13 @@ func (s *Server) updateSession(c *gin.Context) {
 		autoApprove = *body.AutoApprove
 	}
 
-	modelSpec, ok := s.registry.FindModel(provider, modelID)
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported model or provider"})
+	normProv := normalizeProviderID(provider)
+	trimmedModel := strings.TrimSpace(modelID)
+	if normProv == "" || trimmedModel == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provider and model_id are required"})
 		return
 	}
+	modelSpec := s.registry.ResolveModel(normProv, trimmedModel)
 	if _, ok := s.registry.FindMode(mode); !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported mode"})
 		return

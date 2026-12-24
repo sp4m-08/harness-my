@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 //go:embed registry.json
@@ -60,6 +61,27 @@ func (r Registry) FindModel(provider, modelID string) (ModelSpec, bool) {
 		}
 	}
 	return ModelSpec{}, false
+}
+
+// ResolveModel returns the configured spec or synthesizes a flexible default spec
+// so any user-provided provider/model ID works without editing registry.json.
+func (r Registry) ResolveModel(provider, modelID string) ModelSpec {
+	if spec, ok := r.FindModel(provider, modelID); ok {
+		return spec
+	}
+	tier := "paid"
+	low := strings.ToLower(modelID)
+	if strings.Contains(low, ":free") || strings.Contains(low, "-free") {
+		tier = "free"
+	}
+	return ModelSpec{
+		ID:            modelID,
+		Provider:      strings.ToLower(strings.TrimSpace(provider)),
+		DisplayName:   modelID,
+		Tier:          tier,
+		ContextWindow: 128000,
+		SupportsTools: true,
+	}
 }
 
 // FindMode looks up a mode configuration by name.

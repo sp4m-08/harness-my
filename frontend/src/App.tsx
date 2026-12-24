@@ -103,6 +103,7 @@ export default function App() {
 
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [keys, setKeys] = useState<APIKeyMeta[]>([]);
+  const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
   const [fsInfo, setFsInfo] = useState<FSInfo | null>(null);
   const [keysModalOpen, setKeysModalOpen] = useState(false);
   const [dirPickerOpen, setDirPickerOpen] = useState(false);
@@ -821,6 +822,35 @@ export default function App() {
   const pendingApprovals = approvals.filter((a) => a.decision === "pending");
 
   const modelGroups: DropdownGroup[] = [];
+  if (
+    activeSession &&
+    !registry?.models.some(
+      (m) => m.id === activeSession.model_id && m.provider === activeSession.provider,
+    )
+  ) {
+    modelGroups.push({
+      label: `Custom (${activeSession.provider})`,
+      options: [
+        {
+          value: `${activeSession.provider}::${activeSession.model_id}`,
+          label: activeSession.model_id,
+          hint: activeSession.provider,
+        },
+      ],
+    });
+  }
+  for (const [prov, list] of Object.entries(fetchedModels)) {
+    if (list.length > 0) {
+      modelGroups.push({
+        label: `Fetched (${prov})`,
+        options: list.slice(0, 40).map((id) => ({
+          value: `${prov}::${id}`,
+          label: id,
+          hint: prov,
+        })),
+      });
+    }
+  }
   if (tierFilter === "all" || tierFilter === "free") {
     modelGroups.push({
       label: "Free Models",
@@ -829,7 +859,7 @@ export default function App() {
           ? freeModels.map((m) => ({
               value: `${m.provider}::${m.id}`,
               label: m.display_name,
-              hint: `${Math.round(m.context_window / 1000)}k ctx${m.supports_reasoning ? " · reasoning" : ""}`,
+              hint: `${m.provider} · ${Math.round(m.context_window / 1000)}k ctx${m.supports_reasoning ? " · reasoning" : ""}`,
             }))
           : [{ value: "__none__", label: "No free models loaded", disabled: true }],
     });
@@ -841,11 +871,21 @@ export default function App() {
         options: paidModels.map((m) => ({
           value: `${m.provider}::${m.id}`,
           label: m.display_name,
-          hint: `${Math.round(m.context_window / 1000)}k ctx${m.supports_reasoning ? " · reasoning" : ""}`,
+          hint: `${m.provider} · ${Math.round(m.context_window / 1000)}k ctx${m.supports_reasoning ? " · reasoning" : ""}`,
         })),
       });
     }
   }
+  modelGroups.push({
+    label: "Custom",
+    options: [
+      {
+        value: "__custom_model__",
+        label: "Add / pick any provider or model...",
+        hint: "OpenCode, Anthropic, OpenAI, Freebuff, etc.",
+      },
+    ],
+  });
 
   const tierIndex = tierFilter === "all" ? 0 : tierFilter === "free" ? 1 : 2;
   const stageSlotPadding = [
@@ -943,7 +983,12 @@ export default function App() {
                 ariaLabel="Model"
                 value={`${activeSession.provider}::${activeSession.model_id}`}
                 onChange={(val) => {
-                  const [provider, model_id] = val.split("::");
+                  if (val === "__custom_model__") {
+                    setKeysModalOpen(true);
+                    return;
+                  }
+                  const [provider, ...rest] = val.split("::");
+                  const model_id = rest.join("::");
                   updateSettings({ provider, model_id, reasoning_effort: "" });
                 }}
                 groups={modelGroups}
@@ -1768,8 +1813,20 @@ export default function App() {
         <ApiKeyModal
           open={keysModalOpen}
           keys={keys}
+          presets={registry?.providers ?? []}
+          hasActiveSession={Boolean(activeSession)}
           onClose={() => setKeysModalOpen(false)}
           onUpdated={() => refreshMeta().catch(() => {})}
+          onUseModel={(provider, modelId) => {
+            void updateSettings({
+              provider,
+              model_id: modelId,
+              reasoning_effort: "",
+            });
+          }}
+          onModelsFetched={(provider, models) => {
+            setFetchedModels((prev) => ({ ...prev, [provider]: models }));
+          }}
         />
 
         <DirectoryPickerModal

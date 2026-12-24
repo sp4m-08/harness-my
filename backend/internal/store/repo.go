@@ -21,6 +21,8 @@ type User struct {
 
 type APIKeyMeta struct {
 	Provider  string    `json:"provider"`
+	BaseURL   string    `json:"base_url,omitempty"`
+	APIFormat string    `json:"api_format"`
 	KeyHint   string    `json:"key_hint"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -124,22 +126,27 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (User, error) {
 	return u, err
 }
 
-func (s *Store) UpsertAPIKey(ctx context.Context, userID, provider string, ciphertext, nonce []byte, hint string) error {
+func (s *Store) UpsertAPIKey(ctx context.Context, userID, provider string, ciphertext, nonce []byte, hint, baseURL, apiFormat string) error {
+	if apiFormat == "" {
+		apiFormat = "openai"
+	}
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO api_keys (user_id, provider, encrypted_key, nonce, key_hint)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO api_keys (user_id, provider, encrypted_key, nonce, key_hint, base_url, api_format)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (user_id, provider)
 		DO UPDATE SET encrypted_key = EXCLUDED.encrypted_key,
 		              nonce = EXCLUDED.nonce,
 		              key_hint = EXCLUDED.key_hint,
+		              base_url = EXCLUDED.base_url,
+		              api_format = EXCLUDED.api_format,
 		              updated_at = now()
-	`, userID, provider, ciphertext, nonce, hint)
+	`, userID, provider, ciphertext, nonce, hint, baseURL, apiFormat)
 	return err
 }
 
 func (s *Store) ListAPIKeyMeta(ctx context.Context, userID string) ([]APIKeyMeta, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT provider, key_hint, updated_at
+		SELECT provider, COALESCE(base_url, ''), COALESCE(NULLIF(api_format, ''), 'openai'), key_hint, updated_at
 		FROM api_keys
 		WHERE user_id = $1
 		ORDER BY provider ASC
@@ -152,7 +159,7 @@ func (s *Store) ListAPIKeyMeta(ctx context.Context, userID string) ([]APIKeyMeta
 	out := make([]APIKeyMeta, 0)
 	for rows.Next() {
 		var m APIKeyMeta
-		if err := rows.Scan(&m.Provider, &m.KeyHint, &m.UpdatedAt); err != nil {
+		if err := rows.Scan(&m.Provider, &m.BaseURL, &m.APIFormat, &m.KeyHint, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -160,16 +167,16 @@ func (s *Store) ListAPIKeyMeta(ctx context.Context, userID string) ([]APIKeyMeta
 	return out, rows.Err()
 }
 
-func (s *Store) GetEncryptedAPIKey(ctx context.Context, userID, provider string) (ciphertext, nonce []byte, err error) {
+func (s *Store) GetEncryptedAPIKey(ctx context.Context, userID, provider string) (ciphertext, nonce []byte, baseURL, apiFormat string, err error) {
 	err = s.Pool.QueryRow(ctx, `
-		SELECT encrypted_key, nonce
+		SELECT encrypted_key, nonce, COALESCE(base_url, ''), COALESCE(NULLIF(api_format, ''), 'openai')
 		FROM api_keys
 		WHERE user_id = $1 AND provider = $2
-	`, userID, provider).Scan(&ciphertext, &nonce)
+	`, userID, provider).Scan(&ciphertext, &nonce, &baseURL, &apiFormat)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, ErrNotFound
+		return nil, nil, "", "", ErrNotFound
 	}
-	return ciphertext, nonce, err
+	return ciphertext, nonce, baseURL, apiFormat, err
 }
 
 func (s *Store) DeleteAPIKey(ctx context.Context, userID, provider string) error {

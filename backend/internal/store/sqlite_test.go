@@ -30,11 +30,11 @@ func TestSQLiteStoreRoundTrip(t *testing.T) {
 		t.Fatalf("expected ErrDuplicate on duplicate email, got %v", err)
 	}
 
-	if err := st.UpsertAPIKey(ctx, u.ID, "openrouter", []byte("ct"), []byte("nc"), "sk-...12"); err != nil {
+	if err := st.UpsertAPIKey(ctx, u.ID, "opencode", []byte("ct"), []byte("nc"), "sk-...12", "https://opencode.ai/zen/v1", "openai"); err != nil {
 		t.Fatalf("upsert key: %v", err)
 	}
 	keys, err := st.ListAPIKeyMeta(ctx, u.ID)
-	if err != nil || len(keys) != 1 || keys[0].KeyHint != "sk-...12" {
+	if err != nil || len(keys) != 1 || keys[0].KeyHint != "sk-...12" || keys[0].BaseURL != "https://opencode.ai/zen/v1" {
 		t.Fatalf("unexpected keys: %+v err=%v", keys, err)
 	}
 

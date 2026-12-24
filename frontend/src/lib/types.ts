@@ -17,9 +17,18 @@ export interface ModeSpec {
   require_plan_approval: boolean;
 }
 
+export interface ProviderPreset {
+  id: string;
+  name: string;
+  default_base_url: string;
+  api_format: "openai" | "anthropic";
+  placeholder: string;
+}
+
 export interface Registry {
   models: ModelSpec[];
   modes: ModeSpec[];
+  providers?: ProviderPreset[];
 }
 
 export interface User {
@@ -30,6 +39,8 @@ export interface User {
 
 export interface APIKeyMeta {
   provider: string;
+  base_url?: string;
+  api_format?: string;
   key_hint: string;
   updated_at: string;
 }

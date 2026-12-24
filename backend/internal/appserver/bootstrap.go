@@ -99,6 +99,7 @@ func Start(opts Options) (*RunningServer, error) {
 	providers := map[string]model.Provider{
 		"openrouter": model.NewOpenRouterProvider(cfg.OpenRouterBaseURL),
 		"openai":     model.NewOpenAIProvider(cfg.OpenAIBaseURL),
+		"anthropic":  model.NewAnthropicProvider(""),
 	}
 
 	var sbx sandbox.Sandbox

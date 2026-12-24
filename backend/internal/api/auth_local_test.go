@@ -73,7 +73,32 @@ func TestSQLiteModeAutoAuthenticatesWithoutSignup(t *testing.T) {
 		t.Fatalf("expected 201 Created, got %d body=%s", createRec.Code, createRec.Body.String())
 	}
 
-	// 3. Postgres mode remains strict (401 without cookie).
+	// 3. Custom providers (e.g. opencode, anthropic, freebuff) & custom model IDs work seamlessly.
+	keyReq := httptest.NewRequest(http.MethodPut, "/api/keys", strings.NewReader(`{"provider":"opencode","api_key":"sk-opencode-1234"}`))
+	keyReq.Header.Set("Content-Type", "application/json")
+	keyRec := httptest.NewRecorder()
+	router.ServeHTTP(keyRec, keyReq)
+	if keyRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK saving opencode key, got %d body=%s", keyRec.Code, keyRec.Body.String())
+	}
+
+	customKeyReq := httptest.NewRequest(http.MethodPut, "/api/keys", strings.NewReader(`{"provider":"freebuff","api_key":"sk-fb-1234","base_url":"http://127.0.0.1:9999/v1","api_format":"openai"}`))
+	customKeyReq.Header.Set("Content-Type", "application/json")
+	customKeyRec := httptest.NewRecorder()
+	router.ServeHTTP(customKeyRec, customKeyReq)
+	if customKeyRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK saving freebuff custom key, got %d body=%s", customKeyRec.Code, customKeyRec.Body.String())
+	}
+
+	customSessReq := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(`{"title":"Freebuff Run","provider":"freebuff","model_id":"my-custom-model"}`))
+	customSessReq.Header.Set("Content-Type", "application/json")
+	customSessRec := httptest.NewRecorder()
+	router.ServeHTTP(customSessRec, customSessReq)
+	if customSessRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created for custom provider/model, got %d body=%s", customSessRec.Code, customSessRec.Body.String())
+	}
+
+	// 4. Postgres mode remains strict (401 without cookie).
 	pgCfg := cfg
 	pgCfg.DatabaseDriver = "postgres"
 	pgRouter := NewRouter(pgCfg, reg, st, rt, NewBroker())

@@ -23,9 +23,9 @@ type Repository interface {
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id string) (User, error)
 
-	UpsertAPIKey(ctx context.Context, userID, provider string, ciphertext, nonce []byte, hint string) error
+	UpsertAPIKey(ctx context.Context, userID, provider string, ciphertext, nonce []byte, hint, baseURL, apiFormat string) error
 	ListAPIKeyMeta(ctx context.Context, userID string) ([]APIKeyMeta, error)
-	GetEncryptedAPIKey(ctx context.Context, userID, provider string) (ciphertext, nonce []byte, err error)
+	GetEncryptedAPIKey(ctx context.Context, userID, provider string) (ciphertext, nonce []byte, baseURL, apiFormat string, err error)
 	DeleteAPIKey(ctx context.Context, userID, provider string) error
 
 	CreateSession(ctx context.Context, sess Session) (Session, error)
